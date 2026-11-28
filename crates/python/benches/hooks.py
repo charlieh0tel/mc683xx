@@ -49,7 +49,9 @@ def no_op(_seen: object) -> None:
 
 
 def registers_a7(access: mc683xx.MemoryAccess) -> None:
-    access.registers["A7"]
+    registers = access.registers
+    assert registers is not None
+    registers["A7"]
 
 
 def register_a7(access: mc683xx.MemoryAccess) -> None:

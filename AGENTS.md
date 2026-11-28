@@ -160,6 +160,7 @@ Crates:
   numbers are named constants citing the manual section.
 - Only comment unintuitive or hard to understand code.
 - Always comment data structures.
+- Use typing and mypy (strict).
 - Don't abbreviate by dropping letters from the middle of a word.
   Truncation (cutting from the end) is OK: `register` can shorten to
   `reg` but not to `rgstr`.  Manual mnemonics and domain acronyms are

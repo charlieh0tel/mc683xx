@@ -4,6 +4,8 @@ timing as docs/python.md (Bare CPU) says."""
 
 import struct
 import time
+from collections.abc import Callable
+from typing import TypedDict, Unpack
 
 import pytest
 
@@ -36,19 +38,19 @@ ADDQ_LONG_1_D0 = 0x5280
 SUPERVISOR = 0x2000
 
 
-def moveq(value, register):
+def moveq(value: int, register: int) -> int:
     return 0x7000 | register << 9 | value
 
 
-def trap(number):
+def trap(number: int) -> int:
     return 0x4E40 | number
 
 
-def words(*values):
+def words(*values: int) -> bytes:
     return struct.pack(f">{len(values)}H", *values)
 
 
-def machine(*code):
+def machine(*code: int) -> mc683xx.Machine:
     """RAM from zero, every vector at HANDLER, `code` at CODE, SR
     supervisor, a call's frame: RETURN at the top of the stack."""
     cpu = mc683xx.Machine()
@@ -62,7 +64,7 @@ def machine(*code):
     return cpu
 
 
-def test_a_call_runs_until_it_returns():
+def test_a_call_runs_until_it_returns() -> None:
     cpu = machine(moveq(5, 0), ADDQ_LONG_1_D0, RTS)
     run = cpu.run_limited(reach=RETURN)
     assert run.end == mc683xx.End.Reached()
@@ -72,7 +74,7 @@ def test_a_call_runs_until_it_returns():
     assert run.cycles > 0
 
 
-def test_a_register_takes_32_bits():
+def test_a_register_takes_32_bits() -> None:
     cpu = machine()
     for value in (-1, 1 << 32):
         with pytest.raises(OverflowError):
@@ -81,7 +83,7 @@ def test_a_register_takes_32_bits():
     assert cpu.read_register("D0") == 0xFFFFFFFF
 
 
-def test_a_write_hook_sees_stacking_flagged():
+def test_a_write_hook_sees_stacking_flagged() -> None:
     cpu = machine(trap(0))
     writes = []
     cpu.add_write_hook(lambda access: writes.append(access.stacking))
@@ -107,7 +109,7 @@ def test_each_hook_sees_the_number_of_its_instruction() -> None:
     assert all(number == 2 for _, number in seen[5:])
 
 
-def test_limits_and_begin():
+def test_limits_and_begin() -> None:
     cpu = machine(NOP, NOP, NOP, RTS)
     assert cpu.run_limited(instructions=2).end == mc683xx.End.Instructions()
     assert cpu.read_register("PC") == CODE + 4
@@ -131,7 +133,7 @@ def test_limits_and_begin():
     assert cpu.run_limited(begin=CODE, reach=RETURN).end == mc683xx.End.Reached()
 
 
-def test_memory_maps_and_refusals():
+def test_memory_maps_and_refusals() -> None:
     cpu = machine(NOP)
     with pytest.raises(ValueError):
         cpu.map(RAM_BYTES - PAGE, 2 * PAGE)
@@ -153,7 +155,7 @@ def test_memory_maps_and_refusals():
         cpu.peek_bytes(CODE, 2)
 
 
-def test_unmap_frees_a_map_or_keeps_the_rest_of_it():
+def test_unmap_frees_a_map_or_keeps_the_rest_of_it() -> None:
     cpu = machine(RTS)
     contents = bytes(page for page in range(4) for _ in range(PAGE))
     for _ in range(100):
@@ -167,7 +169,7 @@ def test_unmap_frees_a_map_or_keeps_the_rest_of_it():
         cpu.peek_bytes(PERIPHERAL, 1)
 
 
-def test_a_code_hook_may_unmap_what_the_instruction_reads():
+def test_a_code_hook_may_unmap_what_the_instruction_reads() -> None:
     cpu = machine(MOVE_WORD_A0_TO_D0, RTS)
     cpu.map(PERIPHERAL, PAGE)
     cpu.write_register("A0", PERIPHERAL)
@@ -178,10 +180,10 @@ def test_a_code_hook_may_unmap_what_the_instruction_reads():
     assert run.end.fault.address == PERIPHERAL
 
 
-def test_a_code_hook_s_pc_write_redirects_before_the_instruction():
+def test_a_code_hook_s_pc_write_redirects_before_the_instruction() -> None:
     cpu = machine(moveq(1, 0), RTS, moveq(2, 0), RTS)
 
-    def jump(instruction):
+    def jump(instruction: mc683xx.Instruction) -> None:
         assert instruction.pc == CODE
         cpu.write_register("PC", CODE + 4)
 
@@ -190,27 +192,27 @@ def test_a_code_hook_s_pc_write_redirects_before_the_instruction():
     assert cpu.read_register("D0") == 2
 
 
-def test_a_code_hook_s_register_write_is_seen_by_the_instruction():
+def test_a_code_hook_s_register_write_is_seen_by_the_instruction() -> None:
     cpu = machine(ADDQ_LONG_1_D0, RTS)
     cpu.add_code_hook(lambda instruction: cpu.write_register("D0", 41), CODE, CODE)
     cpu.run_limited(reach=RETURN)
     assert cpu.read_register("D0") == 42
 
 
-def test_a_memory_hook_s_writes_land_after_the_instruction():
+def test_a_memory_hook_s_writes_land_after_the_instruction() -> None:
     cpu = machine(MOVE_WORD_A0_TO_D0, MOVE_WORD_D0_TO_A0, RTS)
     cpu.write_register("A0", 0x2000)
     cpu.poke_bytes(0x2000, b"\x00\x07")
     seen = []
 
-    def read(access):
+    def read(access: mc683xx.MemoryAccess) -> None:
         # The instruction has completed: D0 holds what it read.
         assert cpu.read_register("D0") == 7
         assert access.registers is not None and access.registers["D0"] == 0
         assert access.pc == CODE
         cpu.write_register("D0", 9)
 
-    def write(access):
+    def write(access: mc683xx.MemoryAccess) -> None:
         seen.append((access.value, cpu.peek_bytes(0x2000, 2), access.stacking))
 
     cpu.add_read_hook(read, 0x2000, 0x2001)
@@ -219,7 +221,7 @@ def test_a_memory_hook_s_writes_land_after_the_instruction():
     assert seen == [(9, b"\x00\x09", False)]
 
 
-def test_a_hook_reads_one_register_or_all_as_its_instruction_began():
+def test_a_hook_reads_one_register_or_all_as_its_instruction_began() -> None:
     cpu = machine(MOVE_WORD_A0_TO_D0, MOVE_WORD_D0_TO_A0, RTS)
     cpu.write_register("A0", 0x2000)
     cpu.write_register("D0", 5)
@@ -247,7 +249,7 @@ def test_a_hook_reads_one_register_or_all_as_its_instruction_began():
     assert seen == [(7, 0x2000, 7)]
 
 
-def test_a_pre_read_hook_answers_the_long_from_its_copy_and_peeks_memory():
+def test_a_pre_read_hook_answers_the_long_from_its_copy_and_peeks_memory() -> None:
     cpu = machine(MOVE_LONG_A0_TO_D0, RTS)
     cpu.write_register("A0", 0x2000)
     cpu.poke_bytes(0x2000, struct.pack(">I", 0x11112222))
@@ -269,20 +271,28 @@ def test_a_pre_read_hook_answers_the_long_from_its_copy_and_peeks_memory():
         kept[0].peek_bytes(0x2100, 1)
 
 
-def test_a_pre_read_hook_s_peek_past_memory_raises_and_calling_the_machine_raises():
+def test_a_pre_read_hook_s_peek_past_memory_raises_and_calling_the_machine_raises() -> None:
     cpu = machine(MOVE_WORD_A0_TO_D0, RTS)
     cpu.write_register("A0", 0x2000)
-    cpu.add_pre_read_hook(lambda read, data: read.peek_bytes(0xF00000, 2), 0x2000, 0x2001)
+
+    def peek_past(read: mc683xx.PendingRead, data: bytearray) -> None:
+        read.peek_bytes(0xF00000, 2)
+
+    cpu.add_pre_read_hook(peek_past, 0x2000, 0x2001)
     with pytest.raises(mc683xx.BusError):
         cpu.run_limited(reach=RETURN)
     cpu2 = machine(MOVE_WORD_A0_TO_D0, RTS)
     cpu2.write_register("A0", 0x2000)
-    cpu2.add_pre_read_hook(lambda read, data: cpu2.peek_bytes(0x2000, 2), 0x2000, 0x2001)
+
+    def peek_machine(read: mc683xx.PendingRead, data: bytearray) -> None:
+        cpu2.peek_bytes(0x2000, 2)
+
+    cpu2.add_pre_read_hook(peek_machine, 0x2000, 0x2001)
     with pytest.raises(RuntimeError):
         cpu2.run_limited(reach=RETURN)
 
 
-def test_a_true_pre_read_hook_stops_the_run_and_one_that_resizes_raises():
+def test_a_true_pre_read_hook_stops_the_run_and_one_that_resizes_raises() -> None:
     cpu = machine(MOVE_WORD_A0_TO_D0, NOP, RTS)
     cpu.write_register("A0", 0x2000)
     hook = cpu.add_pre_read_hook(lambda read, data: True, 0x2000, 0x2001)
@@ -296,7 +306,7 @@ def test_a_true_pre_read_hook_stops_the_run_and_one_that_resizes_raises():
         cpu.run_limited(reach=RETURN)
 
 
-def test_a_pre_write_hook_replaces_the_long_before_the_write_hook_sees_it():
+def test_a_pre_write_hook_replaces_the_long_before_the_write_hook_sees_it() -> None:
     cpu = machine(MOVE_LONG_D0_TO_A0, RTS)
     cpu.write_register("A0", 0x2000)
     cpu.write_register("D0", 0x12345678)
@@ -322,7 +332,7 @@ def test_a_pre_write_hook_replaces_the_long_before_the_write_hook_sees_it():
         kept[0].peek_bytes(0x2000, 1)
 
 
-def test_a_dropped_store_writes_nothing_and_a_later_hook_sees_the_drop():
+def test_a_dropped_store_writes_nothing_and_a_later_hook_sees_the_drop() -> None:
     cpu = machine(MOVE_WORD_D0_TO_A0, RTS)
     cpu.write_register("A0", 0x2000)
     cpu.write_register("D0", 0x1234)
@@ -330,14 +340,14 @@ def test_a_dropped_store_writes_nothing_and_a_later_hook_sees_the_drop():
     later = []
     cpu.add_pre_write_hook(lambda write, data: write.set_dropped(True), 0x2000, 0x2001)
     cpu.add_pre_write_hook(lambda write, data: later.append(write.dropped), 0x2000, 0x2001)
-    writes = []
+    writes: list[mc683xx.MemoryAccess] = []
     cpu.add_write_hook(writes.append, 0x2000, 0x2001)
     assert cpu.run_limited(reach=RETURN).end == mc683xx.End.Reached()
     assert later == [True] and writes == []
     assert cpu.peek_bytes(0x2000, 2) == b"\x55\x66"
 
 
-def test_a_true_pre_write_hook_stops_the_run_and_one_that_raises_drops_nothing():
+def test_a_true_pre_write_hook_stops_the_run_and_one_that_raises_drops_nothing() -> None:
     cpu = machine(MOVE_WORD_D0_TO_A0, NOP, RTS)
     cpu.write_register("A0", 0x2000)
     cpu.write_register("D0", 0x1234)
@@ -360,7 +370,7 @@ def test_a_true_pre_write_hook_stops_the_run_and_one_that_raises_drops_nothing()
     assert cpu.peek_bytes(0x2000, 2) == b"\x56\x78"
 
 
-def test_a_memory_hook_sees_a_long_once_and_not_one_that_faults():
+def test_a_memory_hook_sees_a_long_once_and_not_one_that_faults() -> None:
     # MOVE.L D0,-(SP); MOVE.L (SP)+,D1; MOVE.L D0,(A0) with A0 at RAM's
     # last word, so its second word is a bus error.
     cpu = machine(0x2F00, 0x221F, MOVE_LONG_D0_TO_A0, RTS)
@@ -368,13 +378,16 @@ def test_a_memory_hook_sees_a_long_once_and_not_one_that_faults():
     cpu.write_register("D0", 0x12345678)
     cpu.write_register("A0", RAM_BYTES - 2)
     cpu.poke_bytes(STACK - 8, struct.pack(">I", 0xCAFEF00D))
-    seen = []
-    for kind, add in (("read", cpu.add_read_hook), ("write", cpu.add_write_hook)):
-        add(
-            lambda access, kind=kind: seen.append(
-                (kind, access.address, access.size, access.value, access.previous)
-            )
-        )
+    seen: list[tuple[str, int, int, int, int | None]] = []
+
+    def logging(kind: str) -> Callable[[mc683xx.MemoryAccess], None]:
+        def log(access: mc683xx.MemoryAccess) -> None:
+            seen.append((kind, access.address, access.size, access.value, access.previous))
+
+        return log
+
+    cpu.add_read_hook(logging("read"))
+    cpu.add_write_hook(logging("write"))
     run = cpu.run_limited(reach=RETURN)
     assert isinstance(run.end, mc683xx.End.Fault)
     # A write sees what it replaced; a read, nothing.
@@ -384,7 +397,7 @@ def test_a_memory_hook_sees_a_long_once_and_not_one_that_faults():
     ]
 
 
-def test_a_true_hook_or_stop_ends_the_run():
+def test_a_true_hook_or_stop_ends_the_run() -> None:
     cpu = machine(NOP, NOP, RTS)
     hook = cpu.add_code_hook(lambda instruction: True, CODE + 2, CODE + 2)
     run = cpu.run_limited(reach=RETURN)
@@ -397,7 +410,7 @@ def test_a_true_hook_or_stop_ends_the_run():
     assert cpu.read_register("PC") == CODE + 4
 
 
-def test_pending_reads_a_stop_request_and_withdraw_clears_it():
+def test_pending_reads_a_stop_request_and_withdraw_clears_it() -> None:
     cpu = machine(NOP, RTS)
     stop = cpu.stop_request()
     assert not stop.pending
@@ -408,7 +421,14 @@ def test_pending_reads_a_stop_request_and_withdraw_clears_it():
     assert not stop.pending
 
 
-def ends_at_once(cpu: mc683xx.Machine, **limits) -> None:
+class Limits(TypedDict, total=False):
+    """A limited run's limits, as `run_limited` takes them."""
+
+    reach: int
+    instructions: int
+
+
+def ends_at_once(cpu: mc683xx.Machine, **limits: Unpack[Limits]) -> None:
     """The next run ends `Stop.Requested()` at once, before its first
     instruction, no time passing, the request taken."""
     before = (cpu.instructions, cpu.read_register("PC"))
@@ -419,13 +439,13 @@ def ends_at_once(cpu: mc683xx.Machine, **limits) -> None:
     assert not cpu.stop_request().pending
 
 
-def asking_once(cpu: mc683xx.Machine, answer=None):
+def asking_once(cpu: mc683xx.Machine, answer: bool | None = None) -> Callable[..., bool | None]:
     """A callable that asks the run to stop the first time it is called,
     and returns `answer`."""
     stop = cpu.stop_request()
     asked: list[bool] = []
 
-    def ask(*_) -> object:
+    def ask(*_: object) -> bool | None:
         if not asked:
             asked.append(True)
             stop.request()
@@ -434,14 +454,14 @@ def asking_once(cpu: mc683xx.Machine, answer=None):
     return ask
 
 
-def test_a_stop_left_between_runs_ends_the_next_at_once():
+def test_a_stop_left_between_runs_ends_the_next_at_once() -> None:
     cpu = machine(NOP, NOP, RTS)
     cpu.stop_request().request()
     ends_at_once(cpu, reach=RETURN)
     assert cpu.run_limited(reach=RETURN).end == mc683xx.End.Reached()
 
 
-def test_a_stop_asked_where_a_hook_stops_the_run_stays_pending():
+def test_a_stop_asked_where_a_hook_stops_the_run_stays_pending() -> None:
     cpu = machine(NOP, NOP, NOP, RTS)
     hook = cpu.add_code_hook(asking_once(cpu, True), CODE + 2, CODE + 2)
     assert cpu.run_limited(reach=RETURN).end == mc683xx.End.Stop(mc683xx.Stop.Hook(hook))
@@ -450,7 +470,7 @@ def test_a_stop_asked_where_a_hook_stops_the_run_stays_pending():
     assert cpu.run_limited(reach=RETURN).end == mc683xx.End.Reached()
 
 
-def test_a_stop_asked_where_an_in_run_hook_stops_the_run_stays_pending():
+def test_a_stop_asked_where_an_in_run_hook_stops_the_run_stays_pending() -> None:
     cpu = machine(MOVE_WORD_A0_TO_D0, NOP, NOP, RTS)
     cpu.write_register("A0", 0x2000)
     hook = cpu.add_pre_read_hook(asking_once(cpu, True), 0x2000, 0x2001)
@@ -460,7 +480,7 @@ def test_a_stop_asked_where_an_in_run_hook_stops_the_run_stays_pending():
     ends_at_once(cpu, reach=RETURN)
 
 
-def test_a_stop_asked_in_an_instruction_that_faults_stays_pending():
+def test_a_stop_asked_in_an_instruction_that_faults_stays_pending() -> None:
     cpu = machine(MOVE_LONG_A0_TO_A1, NOP, RTS)
     cpu.write_register("A0", 0x2000)
     cpu.write_register("A1", RETURN)
@@ -471,7 +491,7 @@ def test_a_stop_asked_in_an_instruction_that_faults_stays_pending():
     ends_at_once(cpu, reach=RETURN)
 
 
-def test_a_stop_asked_in_an_instruction_an_exception_stop_ends_stays_pending():
+def test_a_stop_asked_in_an_instruction_an_exception_stop_ends_stays_pending() -> None:
     cpu = machine(CHK_WORD_A0_D0, RTS)
     cpu.write_register("A0", 0x2000)
     cpu.write_register("D0", 5)
@@ -489,7 +509,9 @@ def test_a_stop_asked_in_an_instruction_an_exception_stop_ends_stays_pending():
         ({"instructions": 1}, mc683xx.End.Instructions()),
     ],
 )
-def test_a_stop_asked_in_a_callable_where_the_run_s_limit_ends_it_stays_pending(limits, end):
+def test_a_stop_asked_in_a_callable_where_the_run_s_limit_ends_it_stays_pending(
+    limits: Limits, end: mc683xx.End
+) -> None:
     cpu = machine(MOVE_WORD_D0_TO_A0, NOP, NOP, RTS)
     cpu.write_register("A0", 0x2000)
     cpu.add_write_hook(asking_once(cpu), 0x2000, 0x2001)
@@ -500,7 +522,7 @@ def test_a_stop_asked_in_a_callable_where_the_run_s_limit_ends_it_stays_pending(
     assert cpu.run_limited(reach=RETURN).end == mc683xx.End.Reached()
 
 
-def test_a_stop_asked_in_a_callable_mid_run_still_ends_it_at_once():
+def test_a_stop_asked_in_a_callable_mid_run_still_ends_it_at_once() -> None:
     cpu = machine(MOVE_WORD_D0_TO_A0, NOP, NOP, RTS)
     cpu.write_register("A0", 0x2000)
     cpu.add_write_hook(asking_once(cpu), 0x2000, 0x2001)
@@ -513,14 +535,14 @@ def test_a_stop_asked_in_a_callable_mid_run_still_ends_it_at_once():
 class Raising:
     """A peripheral whose cycles raise."""
 
-    def read(self, cycle):
+    def read(self, cycle: mc683xx.BusCycle) -> int:
         raise KeyError("read")
 
-    def write(self, cycle, value):
+    def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
         raise KeyError("write")
 
 
-def test_the_binding_s_own_stops_leave_no_request_for_the_next_run():
+def test_the_binding_s_own_stops_leave_no_request_for_the_next_run() -> None:
     # a hook's stop, an in-run hook's stop, an intercept answered
     cpu = machine(MOVE_WORD_A0_TO_D0, trap(1), NOP, NOP, RTS)
     cpu.write_register("A0", 0x2000)
@@ -550,7 +572,7 @@ def faulting_on(cpu: mc683xx.Machine, peripheral: mc683xx.MappedPeripheral) -> N
     cpu.set_stop_on_fault(True)
 
 
-def test_a_peripheral_s_exception_where_a_fault_ends_the_run_leaves_no_request():
+def test_a_peripheral_s_exception_where_a_fault_ends_the_run_leaves_no_request() -> None:
     cpu = machine(MOVE_LONG_A0_TO_A1, NOP, RTS)
     faulting_on(cpu, Raising())
     with pytest.raises(KeyError):
@@ -560,12 +582,12 @@ def test_a_peripheral_s_exception_where_a_fault_ends_the_run_leaves_no_request()
     assert cpu.run_limited(reach=RETURN).end == mc683xx.End.Reached()
 
 
-def test_a_host_s_stop_asked_with_a_peripheral_s_exception_stays_pending():
+def test_a_host_s_stop_asked_with_a_peripheral_s_exception_stays_pending() -> None:
     cpu = machine(MOVE_LONG_A0_TO_A1, NOP, RTS)
     stop = cpu.stop_request()
 
     class AskingRaising(Raising):
-        def read(self, cycle):
+        def read(self, cycle: mc683xx.BusCycle) -> int:
             stop.request()
             raise KeyError("read")
 
@@ -577,7 +599,7 @@ def test_a_host_s_stop_asked_with_a_peripheral_s_exception_stays_pending():
     ends_at_once(cpu, reach=RETURN)
 
 
-def test_a_peripheral_s_exception_leaves_no_request_for_the_next_run():
+def test_a_peripheral_s_exception_leaves_no_request_for_the_next_run() -> None:
     cpu = machine(MOVE_WORD_A0_TO_D0, NOP, NOP, RTS)
     cpu.add_peripheral(PERIPHERAL, PERIPHERAL + 0xFF, Raising())
     cpu.write_register("A0", PERIPHERAL)
@@ -597,7 +619,7 @@ def test_a_peripheral_s_exception_leaves_no_request_for_the_next_run():
     assert cpu.run_limited(reach=RETURN).end == mc683xx.End.Reached()
 
 
-def test_a_host_exception_and_a_reset_keep_a_stop_left_pending():
+def test_a_host_exception_and_a_reset_keep_a_stop_left_pending() -> None:
     cpu = machine(NOP, NOP, RTS)
     cpu.stop_request().request()
     cpu.take_exception(TRAP_0)
@@ -606,17 +628,17 @@ def test_a_host_exception_and_a_reset_keep_a_stop_left_pending():
     assert cpu.stop_request().pending
 
 
-def test_lpstop_stops_the_bare_cpu():
+def test_lpstop_stops_the_bare_cpu() -> None:
     # LPSTOP #$2700 (CPU32RM 4.4): the Machine acknowledges its broadcast.
     cpu = machine(0xF800, 0x01C0, 0x2700)
     assert cpu.run_limited().end == mc683xx.End.Stop(mc683xx.Stop.Stopped())
     assert (cpu.read_register("SR"), cpu.read_register("PC")) == (0x2700, CODE + 6)
 
 
-def test_a_hook_s_exception_is_raised_and_a_nested_run_refused():
+def test_a_hook_s_exception_is_raised_and_a_nested_run_refused() -> None:
     cpu = machine(NOP, RTS)
 
-    def nested(instruction):
+    def nested(instruction: mc683xx.Instruction) -> None:
         cpu.run_limited(instructions=1)
 
     cpu.add_code_hook(nested, CODE, CODE)
@@ -624,11 +646,11 @@ def test_a_hook_s_exception_is_raised_and_a_nested_run_refused():
         cpu.run_limited(reach=RETURN)
 
 
-def test_an_exception_hook_may_return_from_the_handler():
+def test_an_exception_hook_may_return_from_the_handler() -> None:
     cpu = machine(trap(3), RTS)
-    entries = []
+    entries: list[int] = []
 
-    def entered(entry):
+    def entered(entry: mc683xx.ExceptionEntry) -> None:
         entries.append(entry.vector)
         # rte by hand: pop the four-word frame (CPU32RM 6.4).
         sp = cpu.read_register("SSP")
@@ -642,12 +664,18 @@ def test_an_exception_hook_may_return_from_the_handler():
     assert entries == [TRAP_0 + 3]
 
 
-def test_an_exception_return_hook_sees_rte_pop_the_frame():
+def test_an_exception_return_hook_sees_rte_pop_the_frame() -> None:
     cpu = machine(trap(3), RTS)
     cpu.poke_bytes(HANDLER, words(RTE))
-    entries, returns = [], []
+    entries: list[int] = []
+    returns: list[mc683xx.ExceptionReturn] = []
     cpu.add_exception_hook(lambda entry: entries.append(entry.stack))
-    hook = cpu.add_exception_return_hook(lambda back: returns.append(back) or True)
+
+    def returned(back: mc683xx.ExceptionReturn) -> bool:
+        returns.append(back)
+        return True
+
+    hook = cpu.add_exception_return_hook(returned)
     run = cpu.run_limited(reach=RETURN)
     # Stopped after the RTE, before the instruction it returns to.
     assert run.end == mc683xx.End.Stop(mc683xx.Stop.Hook(hook))
@@ -658,11 +686,11 @@ def test_an_exception_return_hook_sees_rte_pop_the_frame():
     assert cpu.run_limited(reach=RETURN).end == mc683xx.End.Reached()
 
 
-def test_an_intercept_handles_or_declines_before_stacking():
+def test_an_intercept_handles_or_declines_before_stacking() -> None:
     cpu = machine(trap(1), trap(7), RTS)
-    seen = []
+    seen: list[tuple[int, int]] = []
 
-    def answer(intercepted):
+    def answer(intercepted: mc683xx.Intercepted) -> bool:
         seen.append((intercepted.vector, intercepted.pc))
         if intercepted.vector == TRAP_0 + 1:
             cpu.write_register("PC", intercepted.pc + 2)
@@ -738,12 +766,12 @@ def test_an_in_run_stop_still_answers_an_intercept_of_the_same_instruction() -> 
     assert answered == [CHK]
 
 
-def test_intercept_hooks_answer_in_order_until_one_handles():
+def test_intercept_hooks_answer_in_order_until_one_handles() -> None:
     cpu = machine(trap(1), trap(1), RTS)
-    called = []
+    called: list[int] = []
 
-    def hook(number, handles):
-        def answer(intercepted):
+    def hook(number: int, handles: bool) -> Callable[[mc683xx.Intercepted], bool]:
+        def answer(intercepted: mc683xx.Intercepted) -> bool:
             called.append(number)
             if handles:
                 cpu.write_register("PC", intercepted.pc + 2)
@@ -766,17 +794,17 @@ def test_intercept_hooks_answer_in_order_until_one_handles():
     cpu.run_limited(begin=CODE, instructions=1)
     assert called == [1, 4, 1, 4]
     with pytest.raises(TypeError):
-        cpu.add_intercept_hook(42, [TRAP_0])
+        cpu.add_intercept_hook(42, [TRAP_0])  # type: ignore[arg-type]
 
 
-def test_an_exception_no_hook_handles_is_taken_natively():
+def test_an_exception_no_hook_handles_is_taken_natively() -> None:
     cpu = machine(trap(1), RTS)
     cpu.add_intercept_hook(lambda intercepted: False, [TRAP_0 + 1])
     assert cpu.run_limited(reach=HANDLER).end == mc683xx.End.Reached()
     assert cpu.read_register("SSP") == STACK - 4 - 8
 
 
-def test_an_exception_stop_stacks_nothing_and_the_run_on_takes_it():
+def test_an_exception_stop_stacks_nothing_and_the_run_on_takes_it() -> None:
     cpu = machine(trap(1), RTS)
     cpu.set_stop_on_exception(None)
     assert cpu.stops_on_exception == mc683xx.VectorSet.ALL
@@ -792,7 +820,7 @@ def test_an_exception_stop_stacks_nothing_and_the_run_on_takes_it():
     assert cpu.read_register("SSP") == STACK - 4 - 8
 
 
-def test_an_interrupt_stops_once_acknowledged():
+def test_an_interrupt_stops_once_acknowledged() -> None:
     cpu = machine(NOP, RTS)
     cpu.set_stop_on_exception(None)
     cpu.request_interrupt(3, 0x40)
@@ -802,7 +830,7 @@ def test_an_interrupt_stops_once_acknowledged():
     assert cpu.stops_on_exception == mc683xx.VectorSet.NONE
 
 
-def test_an_exception_stop_stops_only_the_vectors_set():
+def test_an_exception_stop_stops_only_the_vectors_set() -> None:
     cpu = machine(trap(1), RTS)
     cpu.set_stop_on_exception({TRAP_0 + 2})
     assert cpu.stops_on_exception == mc683xx.VectorSet([TRAP_0 + 2])
@@ -812,10 +840,10 @@ def test_an_exception_stop_stops_only_the_vectors_set():
     cpu.set_stop_on_exception(vector for vector in [TRAP_0 + 1])
     assert cpu.run_limited(reach=HANDLER).end == mc683xx.End.Exception(TRAP_0 + 1, CODE)
     with pytest.raises(TypeError):
-        cpu.set_stop_on_exception(True)
+        cpu.set_stop_on_exception(True)  # type: ignore[arg-type]
 
 
-def test_an_intercept_hook_on_every_vector_sees_any():
+def test_an_intercept_hook_on_every_vector_sees_any() -> None:
     cpu = machine(trap(1), RTS)
     seen: list[int] = []
     cpu.add_intercept_hook(lambda intercepted: seen.append(intercepted.vector))
@@ -823,7 +851,7 @@ def test_an_intercept_hook_on_every_vector_sees_any():
     assert seen == [TRAP_0 + 1]
 
 
-def test_a_fault_stops_the_run_with_nothing_stacked():
+def test_a_fault_stops_the_run_with_nothing_stacked() -> None:
     cpu = machine(moveq(3, 1), MOVE_LONG_A0_TO_D0, RTS)
     cpu.set_stop_on_fault(True)
     cpu.write_register("A0", 0x90000000)
@@ -842,7 +870,7 @@ def test_a_fault_stops_the_run_with_nothing_stacked():
     assert cpu.read_register("SSP") == STACK - 4
 
 
-def test_a_write_to_read_only_code_is_protected():
+def test_a_write_to_read_only_code_is_protected() -> None:
     cpu = machine(MOVE_WORD_D0_TO_A0, RTS)
     cpu.set_stop_on_fault(True)
     cpu.write_register("A0", CODE)
@@ -870,7 +898,7 @@ class Register(mc683xx.MappedPeripheral):
         self.value = value
 
 
-def test_a_peripheral_takes_a_long_whole_before_it_lands():
+def test_a_peripheral_takes_a_long_whole_before_it_lands() -> None:
     cpu = machine(MOVE_LONG_A0_TO_D0, ADDQ_LONG_1_D0, MOVE_LONG_D0_TO_A0, RTS)
     register = Register()
     cpu.add_peripheral(PERIPHERAL, PERIPHERAL + 3, register)
@@ -880,14 +908,14 @@ def test_a_peripheral_takes_a_long_whole_before_it_lands():
     assert register.value == 0x11223345
 
 
-def test_a_peripheral_removed_answers_no_more():
+def test_a_peripheral_removed_answers_no_more() -> None:
     cpu = machine(MOVE_LONG_A0_TO_D0, RTS)
     number = cpu.add_peripheral(PERIPHERAL, PERIPHERAL + 3, Register())
     assert isinstance(number, mc683xx.PeripheralId)
     shown = str(number).removeprefix("peripheral ")
     assert int(shown) >= 0 and repr(number) == f"PeripheralId({shown})"
     with pytest.raises(TypeError):
-        cpu.remove_peripheral(0)
+        cpu.remove_peripheral(0)  # type: ignore[arg-type]
     assert cpu.remove_peripheral(number)
     assert not cpu.remove_peripheral(number)
     # the space is free again
@@ -898,25 +926,25 @@ class Window:
     """Bytes a debugger peeks and pokes with no cycle; `peek` declines
     once `closed`."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.held = bytearray(4)
         self.closed = False
-        self.calls = []
-        self.codes = []
+        self.calls: list[tuple[int, int]] = []
+        self.codes: list[mc683xx.FunctionCode] = []
 
-    def read(self, cycle):
+    def read(self, cycle: mc683xx.BusCycle) -> int:
         raise mc683xx.BusError()
 
-    def write(self, cycle, value):
+    def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
         raise mc683xx.BusError()
 
-    def peek(self, cycle, length):
+    def peek(self, cycle: mc683xx.BusCycle, length: int) -> bytes | None:
         self.calls.append((cycle.address, length))
         self.codes.append(cycle.function_code)
         at = cycle.address - PERIPHERAL
         return None if self.closed else bytes(self.held[at : at + length])
 
-    def poke(self, cycle, data):
+    def poke(self, cycle: mc683xx.BusCycle, data: bytes) -> bool:
         self.calls.append((cycle.address, len(data)))
         self.codes.append(cycle.function_code)
         if not self.closed:
@@ -925,7 +953,7 @@ class Window:
         return not self.closed
 
 
-def test_peek_bytes_and_poke_bytes_peek_and_poke_a_peripheral():
+def test_peek_bytes_and_poke_bytes_peek_and_poke_a_peripheral() -> None:
     cpu = machine(RTS)
     window = Window()
     cpu.add_peripheral(PERIPHERAL, PERIPHERAL + 3, window)
@@ -951,9 +979,9 @@ def test_peek_bytes_and_poke_bytes_peek_and_poke_a_peripheral():
         cpu.peek_bytes(PERIPHERAL + 4, 1)
 
 
-def test_a_peek_of_another_length_raises_value_error():
+def test_a_peek_of_another_length_raises_value_error() -> None:
     class Short(Window):
-        def peek(self, cycle, length):
+        def peek(self, cycle: mc683xx.BusCycle, length: int) -> bytes | None:
             return b"\x00"
 
     cpu = machine(RTS)
@@ -965,24 +993,24 @@ def test_a_peek_of_another_length_raises_value_error():
     assert cpu.run_limited(reach=RETURN).end == mc683xx.End.Reached()
 
 
-def test_a_large_write_into_a_peripheral_is_one_call():
+def test_a_large_write_into_a_peripheral_is_one_call() -> None:
     class Array:
-        def __init__(self, size):
+        def __init__(self, size: int) -> None:
             self.held = bytearray(size)
             self.calls = 0
 
-        def read(self, cycle):
+        def read(self, cycle: mc683xx.BusCycle) -> int:
             raise mc683xx.BusError()
 
-        def write(self, cycle, value):
+        def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
             raise mc683xx.BusError()
 
-        def peek(self, cycle, length):
+        def peek(self, cycle: mc683xx.BusCycle, length: int) -> bytes:
             self.calls += 1
             at = cycle.address - PERIPHERAL
             return bytes(self.held[at : at + length])
 
-        def poke(self, cycle, data):
+        def poke(self, cycle: mc683xx.BusCycle, data: bytes) -> bool:
             self.calls += 1
             at = cycle.address - PERIPHERAL
             self.held[at : at + len(data)] = data
@@ -1002,14 +1030,14 @@ def test_a_large_write_into_a_peripheral_is_one_call():
 
 
 class Refusing:
-    def read(self, cycle):
+    def read(self, cycle: mc683xx.BusCycle) -> int:
         raise mc683xx.BusError()
 
-    def write(self, cycle, value):
+    def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
         raise KeyError("broken")
 
 
-def test_a_peripheral_s_errors():
+def test_a_peripheral_s_errors() -> None:
     cpu = machine(MOVE_WORD_A0_TO_D0, MOVE_WORD_D0_TO_A0, RTS)
     cpu.add_peripheral(PERIPHERAL, PERIPHERAL + 1, Refusing())
     cpu.write_register("A0", PERIPHERAL)
@@ -1020,16 +1048,16 @@ def test_a_peripheral_s_errors():
         cpu.run_limited(reach=RETURN)
 
 
-def test_reset_raises_a_peripheral_s_exception_at_once():
+def test_reset_raises_a_peripheral_s_exception_at_once() -> None:
     class Vectors:
         failing = True
 
-        def read(self, cycle):
+        def read(self, cycle: mc683xx.BusCycle) -> int:
             if self.failing:
                 raise KeyError("no vectors")
             return NOP
 
-        def write(self, cycle, value):
+        def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
             pass
 
     vectors = Vectors()
@@ -1045,7 +1073,7 @@ def test_reset_raises_a_peripheral_s_exception_at_once():
     assert cpu.run_limited(instructions=1).end == mc683xx.End.Instructions()
 
 
-def test_an_interrupt_request_is_taken_through_its_vector():
+def test_an_interrupt_request_is_taken_through_its_vector() -> None:
     cpu = machine(NOP, RTS)
     cpu.poke_bytes(64 * 4, struct.pack(">I", HANDLER))
     cpu.poke_bytes(HANDLER, words(NOP))
@@ -1057,10 +1085,15 @@ def test_an_interrupt_request_is_taken_through_its_vector():
         cpu.request_interrupt(0)
 
 
-def test_a_host_exception_is_stacked_and_entered_now():
+def test_a_host_exception_is_stacked_and_entered_now() -> None:
     cpu = machine(NOP, RTS)
-    entries = []
-    cpu.add_exception_hook(lambda entry: entries.append((entry.vector, entry.level)) or True)
+    entries: list[tuple[int, int | None]] = []
+
+    def entered(entry: mc683xx.ExceptionEntry) -> bool:
+        entries.append((entry.vector, entry.level))
+        return True
+
+    cpu.add_exception_hook(entered)
     cpu.write_register("SR", SUPERVISOR | 0x0700)
     cpu.take_exception(64, level=3)
     # CPU32RM 6.2.11: the mask takes the level; 6.4.1: SR, PC, format $0
@@ -1075,7 +1108,7 @@ def test_a_host_exception_is_stacked_and_entered_now():
         cpu.take_exception(64, level=8)
 
 
-def test_a_host_exception_refused():
+def test_a_host_exception_refused() -> None:
     cpu = machine(NOP, RTS)
     cpu.set_stop_on_fault(True)
     cpu.write_register("SSP", 0x90000000)
@@ -1088,7 +1121,7 @@ def test_a_host_exception_refused():
         halted.take_exception(TRAP_0)
 
 
-def test_save_and_restore():
+def test_save_and_restore() -> None:
     cpu = machine(moveq(1, 0), RTS)
     snapshot = cpu.save()
     cpu.run_limited(reach=RETURN)
@@ -1103,33 +1136,33 @@ def test_save_and_restore():
 class Latch:
     """A peripheral that reads as the last value written, which it saves."""
 
-    def __init__(self, value=0):
+    def __init__(self, value: int = 0) -> None:
         self.value = value
 
-    def read(self, cycle):
+    def read(self, cycle: mc683xx.BusCycle) -> int:
         return self.value & ((1 << 8 * cycle.size) - 1)
 
-    def write(self, cycle, value):
+    def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
         self.value = value
 
-    def save(self):
+    def save(self) -> bytes:
         return struct.pack(">I", self.value)
 
-    def restore(self, snapshot):
+    def restore(self, snapshot: bytes) -> None:
         (self.value,) = struct.unpack(">I", snapshot)
 
 
 class Unsaved:
     """A peripheral with no snapshot."""
 
-    def read(self, cycle):
+    def read(self, cycle: mc683xx.BusCycle) -> int:
         return 0
 
-    def write(self, cycle, value):
+    def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
         pass
 
 
-def test_a_snapshot_holds_the_peripherals():
+def test_a_snapshot_holds_the_peripherals() -> None:
     cpu = machine(moveq(1, 0), RTS)
     first, second = Latch(1), Latch(2)
     cpu.add_peripheral(PERIPHERAL + 0x100, PERIPHERAL + 0x103, second)
@@ -1140,7 +1173,7 @@ def test_a_snapshot_holds_the_peripherals():
     assert (first.value, second.value) == (1, 2)
 
 
-def test_a_peripheral_without_save_fails_the_save_naming_it():
+def test_a_peripheral_without_save_fails_the_save_naming_it() -> None:
     cpu = machine(RTS)
     cpu.add_peripheral(PERIPHERAL, PERIPHERAL + 3, Latch())
     snapshot = cpu.save()
@@ -1153,7 +1186,7 @@ def test_a_peripheral_without_save_fails_the_save_naming_it():
         cpu.restore(snapshot)
 
 
-def test_a_restore_into_another_count_of_peripherals_is_refused_and_changes_nothing():
+def test_a_restore_into_another_count_of_peripherals_is_refused_and_changes_nothing() -> None:
     cpu = machine(moveq(1, 0), RTS)
     latch = Latch(1)
     cpu.add_peripheral(PERIPHERAL, PERIPHERAL + 3, latch)
@@ -1168,7 +1201,7 @@ def test_a_restore_into_another_count_of_peripherals_is_refused_and_changes_noth
     assert latch.value == 10
 
 
-def test_thousands_of_short_calls_a_second():
+def test_thousands_of_short_calls_a_second() -> None:
     # A function test's pattern: a fresh frame per call, run until it
     # returns.  The rate is a floor for a debug build on a loaded host.
     cpu = machine(moveq(1, 0), ADDQ_LONG_1_D0, RTS)
@@ -1185,39 +1218,39 @@ def test_thousands_of_short_calls_a_second():
 
 
 @pytest.mark.parametrize("result", [1, 0, "", [], "yes"])
-def test_a_hook_result_not_a_bool_or_none_raises_type_error(result):
+def test_a_hook_result_not_a_bool_or_none_raises_type_error(result: object) -> None:
     cpu = machine(NOP, NOP, RTS)
-    cpu.add_code_hook(lambda instruction: result, CODE + 2, CODE + 2)
+    cpu.add_code_hook(lambda instruction: result, CODE + 2, CODE + 2)  # type: ignore[arg-type,return-value]
     with pytest.raises(TypeError, match="True, False or None"):
         cpu.run_limited(reach=RETURN)
 
 
 @pytest.mark.parametrize("result", [1, 2.0])
-def test_an_intercept_or_pre_access_hook_result_not_a_bool_raises_type_error(result):
+def test_an_intercept_or_pre_access_hook_result_not_a_bool_raises_type_error(result: object) -> None:
     cpu = machine(0x4E40, RTS)  # TRAP #0
-    cpu.add_intercept_hook(lambda intercepted: result)
+    cpu.add_intercept_hook(lambda intercepted: result)  # type: ignore[arg-type,return-value]
     with pytest.raises(TypeError, match="True, False or None"):
         cpu.run_limited(reach=RETURN)
     cpu = machine(MOVE_WORD_A0_TO_D0, RTS)
     cpu.write_register("A0", 0x2000)
-    cpu.add_pre_read_hook(lambda read, data: result, 0x2000, 0x2001)
+    cpu.add_pre_read_hook(lambda read, data: result, 0x2000, 0x2001)  # type: ignore[arg-type,return-value]
     with pytest.raises(TypeError, match="True, False or None"):
         cpu.run_limited(reach=RETURN)
     cpu = machine(MOVE_WORD_D0_TO_A0, RTS)
     cpu.write_register("A0", 0x2000)
-    cpu.add_pre_write_hook(lambda write, data: result, 0x2000, 0x2001)
+    cpu.add_pre_write_hook(lambda write, data: result, 0x2000, 0x2001)  # type: ignore[arg-type,return-value]
     with pytest.raises(TypeError, match="True, False or None"):
         cpu.run_limited(reach=RETURN)
 
 
-def test_false_and_none_do_not_stop_a_hook():
+def test_false_and_none_do_not_stop_a_hook() -> None:
     cpu = machine(NOP, NOP, RTS)
     cpu.add_code_hook(lambda instruction: False, CODE + 2, CODE + 2)
     cpu.add_code_hook(lambda instruction: None, CODE + 2, CODE + 2)
     assert cpu.run_limited(reach=RETURN).end == mc683xx.End.Reached()
 
 
-def test_a_vector_set_is_rust_s():
+def test_a_vector_set_is_rust_s() -> None:
     VectorSet = mc683xx.VectorSet
     traps = VectorSet(range(32, 48))
     assert VectorSet() == VectorSet.NONE and VectorSet.NONE.is_empty()
@@ -1247,7 +1280,7 @@ def test_a_vector_set_is_rust_s():
         traps.difference(7)  # type: ignore[arg-type]
 
 
-def test_a_vector_set_is_taken_wherever_vectors_are():
+def test_a_vector_set_is_taken_wherever_vectors_are() -> None:
     cpu = machine(trap(1), RTS)
     cpu.set_stop_on_exception(mc683xx.VectorSet.INSTRUCTION.without(TRAP_0 + 2))
     assert cpu.run_limited(reach=HANDLER).end == mc683xx.End.Exception(TRAP_0 + 1, CODE)
@@ -1258,7 +1291,7 @@ def test_a_vector_set_is_taken_wherever_vectors_are():
     assert seen == [TRAP_0 + 1]
 
 
-def test_vector_names_rust_s_vector_numbers():
+def test_vector_names_rust_s_vector_numbers() -> None:
     Vector = mc683xx.Vector
     assert (Vector.BUS_ERROR, Vector.ZERO_DIVIDE, Vector.TRAP, Vector.FORMAT_ERROR) == (2, 5, 32, 14)
     assert Vector.trap(7) == 39 and Vector.autovector(3) == 27
@@ -1274,7 +1307,7 @@ def test_vector_names_rust_s_vector_numbers():
 BRA_SELF = 0x60FE  # BRA.S to itself
 
 
-def test_a_limited_run_can_end_at_a_self_loop_once_it_runs():
+def test_a_limited_run_can_end_at_a_self_loop_once_it_runs() -> None:
     cpu = machine(NOP, BRA_SELF)
     run = cpu.run_limited(self_loop=True, instructions=100)
     assert run.end == mc683xx.End.SelfLoop(CODE + 2)
@@ -1305,7 +1338,7 @@ def test_an_opcode_filtered_code_hook_sees_its_opcodes_alone() -> None:
         cpu.add_code_hook(lambda instruction: None, opcode=(0x10000, 0))
 
 
-def test_a_coverage_records_the_instructions_run_in_its_range():
+def test_a_coverage_records_the_instructions_run_in_its_range() -> None:
     cpu = machine(NOP, ADDQ_LONG_1_D0, RTS)
     coverage = cpu.add_coverage(CODE, CODE + 0xFF, "execute")
     assert repr(coverage) == "CoverageId(1)" and str(coverage) == "coverage 1"
