@@ -858,7 +858,12 @@ impl Mc68331 {
                             End::Fault(_) => (Run::new(run.cycles, Stop::Fault), false),
                             // the setting's, as no chip limit asks for one
                             End::SelfLoop { .. } => (Run::new(run.cycles, Stop::SelfLoop), false),
-                            _ => (Run::new(run.cycles, Stop::Requested), true),
+                            End::Reached | End::Instructions | End::Steps => {
+                                (Run::new(run.cycles, Stop::Requested), true)
+                            }
+                            // an exception stop, an intercept: the CPU's own
+                            // end, as `run_for` reports it, not a limit's
+                            _ => (Run::new(run.cycles, Stop::Requested), false),
                         }
                     }
                 }
