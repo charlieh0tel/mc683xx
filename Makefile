@@ -135,7 +135,8 @@ mypy:
 	$(PYTHON) -m mypy.stubtest mc683xx --allowlist $(PYTHON_CRATE)/stubtest-allowlist.txt
 	$(PYTHON) -m mypy --strict -c "$$($(PYTHON) $(PYTHON_CRATE)/tests/doc_examples.py)"
 	$(PYTHON) -m mypy --strict $(PYTHON_CRATE)/tests $(PYTHON_CRATE)/benches \
-		$(PYTHON_CRATE)/python/mc683xx scripts/placement_bench.py scripts/placement_probe.py
+		$(PYTHON_CRATE)/python/mc683xx scripts/placement_bench.py scripts/placement_probe.py \
+		scripts/check_sdist_wheel.py
 
 # The smartclock firmware corpus (PLAN.md, Verification): HP's images,
 # never committed, read from SMARTCLOCK_FIRMWARE, smartclock's
