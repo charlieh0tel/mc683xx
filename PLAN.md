@@ -2454,6 +2454,11 @@ Adversarial review (2026-11-01):
   ranges past the lines match nothing.  The Python kind is a string,
   `"execute"`, `"read"`, `"write"`: a name the host writes (python.md,
   Names).  It replaces alpha.8's `add_coverage(range)`.
+  Edge coverage, a native set of (from, to) instruction pairs, is
+  declined (decided 2026-11-28): its one asker's branch-arm check keeps
+  its per-instruction hook for its event trace and call nesting anyway,
+  so it would save little, and noticing each transfer costs the
+  instruction loop a branch.  A host collects edges in a code hook.
 - Opcode hooks: `Cpu::add_opcode_hook(range, mask,
   value, hook)`, a code hook called only where the instruction's first
   word, masked, is `value`; Python's `add_code_hook(..., opcode=(mask,
