@@ -270,6 +270,13 @@ Crates:
   latest version of dependencies.
 
 
+## Shell
+
+- Use Google shell style.
+- Run shellcheck.  Ask before muting a warning; sometimes an exception
+  is warranted.
+
+
 ## GitHub
 
 - Link an HTML file in the repo from Markdown through
