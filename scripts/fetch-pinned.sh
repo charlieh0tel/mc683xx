@@ -4,7 +4,7 @@
 # external/.  Does nothing if the directory already holds that commit.
 #
 # usage: fetch-pinned.sh URL COMMIT DIRECTORY
-set -eu
+set -euo pipefail
 
 readonly URL="$1"
 readonly COMMIT="$2"
