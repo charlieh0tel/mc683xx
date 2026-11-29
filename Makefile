@@ -1,4 +1,4 @@
-.PHONY: hooks ci fmt-check licenses hook-test clippy features test docs deny bench singlestep-data singlestep musashi oracle python mypy corpus \
+.PHONY: hooks ci fmt-check licenses hook-test shellcheck clippy features test docs deny bench singlestep-data singlestep musashi oracle python mypy corpus \
 	firmware-path corpus-musashi unicorn corpus-unicorn corpus-oracles boot-smoke \
 	boot-diff reference-path smartclock-boards gdb echo-image demo-image wasm npm-package npm-test npm-types web-test \
 	pages pages-test
@@ -9,11 +9,15 @@ hooks:
 	git config core.hooksPath .githooks
 
 # What CI runs.
-ci: fmt-check licenses hook-test clippy features test docs
+ci: fmt-check licenses hook-test shellcheck clippy features test docs
 
 # The commit-msg hook's checks on sample identities and messages.
 hook-test:
-	sh scripts/test-commit-msg.sh
+	bash scripts/test-commit-msg.sh
+
+# Every tracked shell script, through shellcheck (AGENTS.md, Shell).
+shellcheck:
+	git ls-files -z '*.sh' '.githooks/*' | xargs -0 shellcheck
 
 fmt-check:
 	cargo fmt --all -- --check
@@ -86,7 +90,7 @@ ORACLE_FEATURES := --features cpu32-oracle/musashi,cpu32-harness/musashi
 
 # SingleStepTests m68000 (MIT): about 140 MB.
 singlestep-data:
-	sh scripts/fetch-pinned.sh $(SINGLESTEP_URL) $(SINGLESTEP_COMMIT) $(EXTERNAL)/m68000
+	bash scripts/fetch-pinned.sh $(SINGLESTEP_URL) $(SINGLESTEP_COMMIT) $(EXTERNAL)/m68000
 
 singlestep: singlestep-data
 	SINGLESTEP_M68000=$(EXTERNAL)/m68000/v1 \
@@ -94,7 +98,7 @@ singlestep: singlestep-data
 
 # Musashi (MIT), the differential oracle; test-only (third_party/NOTICE).
 musashi:
-	sh scripts/fetch-pinned.sh $(MUSASHI_URL) $(MUSASHI_COMMIT) $(EXTERNAL)/musashi
+	bash scripts/fetch-pinned.sh $(MUSASHI_URL) $(MUSASHI_COMMIT) $(EXTERNAL)/musashi
 
 oracle: musashi
 	MUSASHI_DIR=$(EXTERNAL)/musashi \
@@ -210,8 +214,8 @@ smartclock-boards:
 # session on the demo board (docs/gdb-firmware.md).  Not part of `ci`,
 # which needs no gdb.
 gdb:
-	sh scripts/gdb-smoke.sh
-	sh scripts/gdb-demo.sh
+	bash scripts/gdb-smoke.sh
+	bash scripts/gdb-demo.sh
 
 # The JavaScript bindings (crates/wasm, PLAN.md WebAssembly): the crate
 # for wasm32-unknown-unknown, linted there with the workspace crates it

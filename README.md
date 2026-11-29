@@ -205,7 +205,7 @@ The crates above are in `crates/`: `target` (`mc683xx-target`),
 
 ```
 make hooks   # once per clone
-make ci      # fmt check, license copies, commit-msg hook, clippy, feature builds, tests, rustdoc
+make ci      # fmt check, license copies, commit-msg hook, shellcheck, clippy, feature builds, tests, rustdoc
 make python      # the Python module in .venv, with its tests
 make wasm        # the JavaScript bindings (wasm32, wasm-bindgen), linted, as the npm package
 make npm-test    # the npm package packed and installed, in Node and headless Chrome
