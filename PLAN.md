@@ -2482,6 +2482,11 @@ Adversarial review (2026-11-01):
   (decided: filling it for every code hook cost a no-op Rust hook on
   every instruction 4 ns, 238 to 282 us on `nop`, coordinator's call;
   mask 0 gives the word for every instruction memory serves).
+  The filter's read and compare on every instruction of an opcode
+  hook's pages stays (decided 2026-11-28): no host's profile shows it,
+  the Python call being the cost.  Nor is there a stack low-water
+  collector: the one host's stack check tracks more than the lowest
+  SP, in a write hook either way.
 - Instruction number: `Instruction`, `MemoryAccess`,
   `PendingRead`, `PendingWrite` and `InvalidAccess` carry
   `instruction`, `Cpu::instructions` as the instruction began: the
