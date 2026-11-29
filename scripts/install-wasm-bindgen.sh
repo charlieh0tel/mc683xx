@@ -7,7 +7,7 @@
 # change to both, and to the checksum.
 #
 # usage: install-wasm-bindgen.sh DIRECTORY
-set -eu
+set -euo pipefail
 
 readonly VERSION=0.2.130
 # The release's wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz.

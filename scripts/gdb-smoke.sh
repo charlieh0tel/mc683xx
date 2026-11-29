@@ -5,7 +5,7 @@
 # checked.  Needs gdb with the m68k target: gdb-multiarch, or set GDB.
 #
 # usage: gdb-smoke.sh
-set -eu
+set -euo pipefail
 
 readonly GDB="${GDB:-gdb-multiarch}"
 

@@ -8,7 +8,7 @@
 # the m68k target: gdb-multiarch, or set GDB.
 #
 # usage: gdb-demo.sh
-set -eu
+set -euo pipefail
 
 readonly GDB="${GDB:-gdb-multiarch}"
 readonly LIMIT="${GDB_TIMEOUT:-60}"

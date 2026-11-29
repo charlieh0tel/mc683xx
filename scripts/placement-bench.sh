@@ -22,7 +22,7 @@
 # python`'s .venv (its interpreter and maturin).  Work goes under
 # target/placement-bench/.
 
-set -eu
+set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 readonly ROOT
