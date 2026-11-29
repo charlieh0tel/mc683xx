@@ -2922,10 +2922,24 @@ and `mc683xx.Machine` in Python (see Python).
   port's `UC_HOOK_INTR` with `emu_stop`), opt-in as faults are.
   The bare CPU's alone: `CpuControl` does not offer it, so a chip or
   board host cannot set it; a chip host wants the firmware's handlers
-  to run, as on hardware.  Offering it there later is additive, but
-  first fix the chip's run end: an exception stop at a boundary where
-  the run also syncs ends `Stop::Budget` (`chip.rs`, the `synced` arm),
-  untested (decided 2026-11-26).
+  to run, as on hardware.  Offering it there later is additive
+  (decided 2026-11-26).  The chip's run end is ready for it: a sync
+  (the board's, a peripheral's `SyncRequest`) turns only the host's
+  requested stop into a quantum's end, never one the CPU made itself
+  (`Cpu::ended_itself`: an exception stop, an intercept), which
+  reports as `Stop::Requested`, the host's request left pending; it
+  had ended `Stop::Budget`, the stop lost and the exception taken on
+  the next quantum.  Neither is reachable through the chip today (no
+  `CpuControl` setting, no intercept hook), so the tests set the
+  chip's CPU directly (fixed 2026-11-28).  A limited chip run (a
+  debugger's step) counts only a limit's end (`End::Reached`,
+  `Instructions`, `Steps`) as `limited`; it had counted those two as
+  well, so an exception stop in a step was a completed step, its
+  instruction undone: it fails as a hook's stop does
+  (`TargetError::Stopped`; fixed 2026-11-28).  Before a board host
+  gets the setting, the board's run loop needs the same care: it takes
+  the host's stop on any `Stop::Requested`, where the chip leaves it
+  pending after the CPU's own stop.
 - **Hook context:** memory and invalid access hooks see the
   instruction's address (`pc`) and whether the cycle stacks a frame
   (`stacking`); `Cpu::instruction_registers` holds the registers as

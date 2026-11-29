@@ -858,7 +858,12 @@ impl Mc68331 {
                             End::Fault(_) => (Run::new(run.cycles, Stop::Fault), false),
                             // the setting's, as no chip limit asks for one
                             End::SelfLoop { .. } => (Run::new(run.cycles, Stop::SelfLoop), false),
-                            _ => (Run::new(run.cycles, Stop::Requested), true),
+                            End::Reached | End::Instructions | End::Steps => {
+                                (Run::new(run.cycles, Stop::Requested), true)
+                            }
+                            // an exception stop, an intercept: the CPU's own
+                            // end, as `run_for` reports it, not a limit's
+                            _ => (Run::new(run.cycles, Stop::Requested), false),
                         }
                     }
                 }
@@ -879,10 +884,13 @@ impl Mc68331 {
             }
             // a sync, the board's or a peripheral's sync request, ends the
             // quantum only, not the run, unless the host's stop came with
-            // it (one left is taken below)
+            // it (one left is taken below) or the CPU ended the run itself
+            // (an exception stop), which reports as a request
             let synced = mem::take(&mut self.board.sync) | self.board.sync_request.get();
             stop = match run.stop {
-                Stop::Requested if !self.board.stop_taken && synced => Stop::Budget,
+                Stop::Requested if !self.board.stop_taken && synced && !self.cpu.ended_itself() => {
+                    Stop::Budget
+                }
                 other => other,
             };
             if limited {

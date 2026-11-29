@@ -7,6 +7,7 @@ use mc683xx_cpu32::PortSize;
 use mc683xx_cpu32::Stop;
 use mc683xx_cpu32::StopRequest;
 use mc683xx_cpu32::exception::Vector;
+use mc683xx_cpu32::exception::VectorSet;
 use mc683xx_cpu32::peripheral::PeripheralId;
 use mc683xx_modules::chip_select::ChipSelect;
 use mc683xx_modules::chip_select::Termination;
@@ -430,6 +431,21 @@ fn a_halt_in_lpstop_wakes_the_chip() {
     assert!(chip.sim().low_power().is_some(), "in LPSTOP");
     assert_eq!(chip.halt(), Ok(Entry::Breakpoint));
     assert_eq!(chip.sim().low_power(), None);
+}
+
+#[test]
+fn an_exception_stop_in_a_step_is_not_a_step() {
+    let mut chip = chip(&[TRAP_0, BRANCH_TO_SELF]);
+    chip.reset_halted().unwrap();
+    chip.cpu
+        .set_stop_on_exception(VectorSet::NONE.with(Vector::trap(0)));
+    assert_eq!(chip.step(), Err(TargetError::Stopped));
+    assert_eq!(Cpu32Target::halted(&mut chip), Ok(Some(Entry::Breakpoint)));
+    assert_eq!(
+        chip.read_system_register(SystemRegister::Rpc),
+        Ok(START),
+        "the TRAP undone"
+    );
 }
 
 #[test]
