@@ -682,14 +682,19 @@ the one public type).  The larger choices:
 - *AT28C64B.*  A `Peripheral`, not a `MappedPeripheral` through `MappedAdapter`: its
   tBLC and tWC are real time, so it keeps board time, which a SYNCR
   write does not move.  Its cells live in a host file (`file`), every
-  programmed byte written through as its cycle ends.  The file itself
-  is locked before it is read and held while the peripheral lives, and
-  is never renamed over, so two runs always contend for the same lock,
-  the one refused never reads or changes the file the other holds, and
-  a run leaves no lock file behind.  A new file is made whole in a sibling
+  programmed byte written through as its cycle ends.  A sidecar,
+  `<file>.lock`, is locked before the file is opened and held while
+  the peripheral lives; neither is renamed over or removed, so two
+  runs always contend for the same lock, and the one refused never
+  reads or changes the file the other holds.  The lock is the
+  sidecar's, not the file's (decided 2026-11-27): a Windows lock is
+  mandatory, so one on the file kept every other process from reading
+  it live (a host's CI watching it, OS error 33).  The sidecar stays
+  after a run, as removing it could unlink one another run has just
+  opened.  A new file is made whole in a sibling
   of a unique name, synced and hard-linked into place, which fails
   rather than replace a file another run made first; a short one is
-  padded erased through the locked handle and synced, padding only
+  padded erased under the lock and synced, padding only
   appending, so a kill leaves a prefix the next run pads the same.  A
   kill while making a new file may leave the sibling, never a torn
   file.  Software data
@@ -3982,7 +3987,8 @@ host's QSPI peripheral, which a restore keeps).
     `fs`; a browser host parses the text.
   - The AT28C64B (`at28c64b.rs`) keeps its working copy in a file
     (`file`, or `<name>.eeprom` under `Environment::work_dir`: `open`, a
-    sibling named with `process::id()`, `File::try_lock`,
+    sibling named with `process::id()`, `File::try_lock` on a
+    `.lock` sidecar,
     `fs::hard_link`); with neither, its cells are in memory from its
     `image` or erased, and the host keeps them.
   - `mc683xx-debug`'s init scripts time a poll's timeout with
