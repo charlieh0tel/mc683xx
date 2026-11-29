@@ -37,17 +37,18 @@
 //!
 //! The cells may live in a host file, `file`, which every programmed
 //! byte is written through to as its cycle ends, one byte a `write`, so
-//! a run's writes carry to the next.  The file itself is locked before
-//! it is read and held while the peripheral lives, so a second run cannot
-//! share it, nor read it while the first makes it whole; it is never
-//! renamed over, so every run locks the same file, and nothing is left
-//! beside it.  A new file is made whole, from `image` or erased, in a
-//! sibling of a name of its own and linked into place, which never
-//! replaces a file another run made first; a short one is padded erased
-//! through the locked handle and synced, so a kill leaves it as it was
-//! or longer, and the next run pads it the same.  Bytes written through
-//! are not synced
-//! one by one: a crash of the host may lose the last, as a power loss
+//! a run's writes carry to the next.  A sidecar, `<file>.lock`, is
+//! locked before the file is opened and held while the peripheral lives,
+//! so a second run cannot share the file, nor read it while the first
+//! makes it whole.  The lock is the sidecar's, not the file's, as a
+//! Windows lock is mandatory and would keep every other process from
+//! reading the file live.  Neither is renamed over or removed, so every
+//! run locks the same sidecar.  A new file is made whole, from `image`
+//! or erased, in a sibling of a name of its own and linked into place,
+//! which never replaces a file another run made first; a short one is
+//! padded erased under the lock and synced, so a kill leaves it as it
+//! was or longer, and the next run pads it the same.  Bytes written
+//! through are not synced one by one: a crash of the host may lose the last, as a power loss
 //! during a write cycle loses its bytes on the peripheral.  Protection
 //! persists, as power transitions do not disable it (6.6.2): a sidecar,
 //! `<file>.sdp`, holds it, replaced as it changes; a file without one
@@ -150,6 +151,8 @@ const WORKING_SUFFIX: &str = ".eeprom";
 const PARTIAL: &str = ".partial";
 /// What the sidecar holding software data protection adds.
 const PROTECTION: &str = ".sdp";
+/// What the sidecar a run locks while it has the file adds.
+const LOCK: &str = ".lock";
 /// The protection sidecar's contents, protected or not.
 const PROTECTION_TEXT: [(&str, bool); 2] = [("protected\n", true), ("unprotected\n", false)];
 
@@ -331,7 +334,7 @@ enum OpenError {
         /// Its size.
         size: usize,
     },
-    /// Another run has the file open.
+    /// Another run holds the file's lock.
     #[error("{} is in use by another run", path.display())]
     InUse {
         /// The file.
@@ -460,9 +463,30 @@ fn publish(path: &Path, bytes: &[u8]) -> Result<(), OpenError> {
     }
 }
 
-/// `path` open to read and write and locked, made from `image` (or
-/// erased) if it does not exist.
-fn open_locked(path: &Path, image: Option<Vec<u8>>) -> Result<File, OpenError> {
+/// `path`'s lock sidecar, made if it does not exist, open and locked.
+/// It is never removed: a run removing it could unlink one another run
+/// has just opened, and both would then hold a lock.
+fn lock(path: &Path) -> Result<File, OpenError> {
+    let lock_path = sidecar(path, LOCK);
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(failed("opening", &lock_path))?;
+    lock.try_lock().map_err(|error| match error {
+        TryLockError::WouldBlock => OpenError::InUse {
+            path: path.to_owned(),
+        },
+        TryLockError::Error(error) => failed("locking", &lock_path)(error),
+    })?;
+    Ok(lock)
+}
+
+/// `path` open to read and write, made from `image` (or erased) if it
+/// does not exist, under its lock: the file and the lock held.
+fn open_locked(path: &Path, image: Option<Vec<u8>>) -> Result<(File, File), OpenError> {
+    let lock = lock(path)?;
     let mut options = OpenOptions::new();
     options.read(true).write(true);
     let file = match options.open(path) {
@@ -473,16 +497,10 @@ fn open_locked(path: &Path, image: Option<Vec<u8>>) -> Result<File, OpenError> {
         opened => opened,
     }
     .map_err(failed("opening", path))?;
-    file.try_lock().map_err(|error| match error {
-        TryLockError::WouldBlock => OpenError::InUse {
-            path: path.to_owned(),
-        },
-        TryLockError::Error(error) => failed("locking", path)(error),
-    })?;
-    Ok(file)
+    Ok((file, lock))
 }
 
-/// The cells `file`, `path` open and locked, holds: padded erased
+/// The cells `file`, `path` open under its lock, holds: padded erased
 /// through it and synced if short, refused if larger than the
 /// peripheral.  Padding only appends, so one a kill cut short pads the
 /// same at the next run.
@@ -530,7 +548,7 @@ fn protection(path: &Path) -> Result<Option<bool>, OpenError> {
 /// if it is short.  With them the protection its sidecar holds, if it
 /// has one, read under the lock.
 fn open(path: &Path, image: Option<Vec<u8>>) -> Result<Opened, OpenError> {
-    let mut file = open_locked(path, image)?;
+    let (mut file, lock) = open_locked(path, image)?;
     let cells = read_whole(&mut file, path)?;
     let protection_path = sidecar(path, PROTECTION);
     let protected = protection(&protection_path)?;
@@ -539,6 +557,7 @@ fn open(path: &Path, image: Option<Vec<u8>>) -> Result<Opened, OpenError> {
         protected,
         Store {
             file: Some(file),
+            lock: Some(lock),
             protection: protection_path,
         },
     ))
@@ -547,9 +566,11 @@ fn open(path: &Path, image: Option<Vec<u8>>) -> Result<Opened, OpenError> {
 /// The cells' host file, held while the peripheral lives.
 #[derive(Debug)]
 struct Store {
-    /// The file, locked and open to write through; dropped, and its
-    /// lock released, if a write fails.
+    /// The file, open to write through; dropped, with the lock, if a
+    /// write fails.
     file: Option<File>,
+    /// Its lock sidecar, locked while the file is held.
+    lock: Option<File>,
     /// The sidecar holding software data protection.
     protection: PathBuf,
 }
@@ -708,11 +729,12 @@ impl At28c64b {
         }
     }
 
-    /// Drops the file, releasing its lock, for `error` writing it
+    /// Drops the file and releases its lock, for `error` writing it
     /// through: the cells live on in memory alone.
     fn drop_file(&mut self, error: io::Error) {
         if let Some(store) = &mut self.store {
             store.file = None;
+            store.lock = None;
         }
         self.file_error = Some(error);
     }
@@ -947,6 +969,7 @@ mod tests {
     use super::DISABLE;
     use super::ENABLE;
     use super::ERASED;
+    use super::LOCK;
     use super::Offset;
     use super::OpenError;
     use super::Opened;
@@ -955,6 +978,7 @@ mod tests {
     use super::WRITE_CYCLE_MAX_US;
     use super::WriteCycle;
     use super::open;
+    use super::sidecar;
 
     /// tWC in the tests.
     const WRITE_CYCLE: Span = Span::from_micros(WRITE_CYCLE_MAX_US);
@@ -1245,10 +1269,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "a Windows lock is mandatory, and this reads the file a run holds"
-    )]
     fn writes_reach_the_file_and_the_next_run() {
         let scratch = Scratch::new("persist");
         fs::write(scratch.file("image.bin"), [7_u8; SIZE]).unwrap();
@@ -1280,17 +1300,22 @@ mod tests {
         drop(store);
         assert_eq!(&cells[..4], [1, 2, 3, ERASED], "padded erased");
         assert_eq!(fs::read(&path).unwrap().len(), SIZE);
-        let names: Vec<_> = fs::read_dir(&scratch.0)
+        let mut names: Vec<_> = fs::read_dir(&scratch.0)
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
             .collect();
-        assert_eq!(names, ["cells.bin"], "nothing beside it");
+        names.sort();
+        assert_eq!(
+            names,
+            ["cells.bin", "cells.bin.lock"],
+            "nothing else beside it"
+        );
     }
 
-    /// A run leaves no lock or sibling beside the file once its
-    /// peripheral is dropped, protected or not.
+    /// A run leaves no sibling beside the file once its peripheral is
+    /// dropped, protected or not, only the lock and protection sidecars.
     #[test]
-    fn a_dropped_peripheral_leaves_only_its_file_and_protection() {
+    fn a_dropped_peripheral_leaves_only_its_file_lock_and_protection() {
         let scratch = Scratch::new("stray");
         let mut peripheral = construct("file = \"cells.bin\"", &scratch).unwrap();
         let last = load(&mut peripheral, &ENABLE, Time::ZERO);
@@ -1301,7 +1326,7 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
         names.sort();
-        assert_eq!(names, ["cells.bin", "cells.bin.sdp"]);
+        assert_eq!(names, ["cells.bin", "cells.bin.lock", "cells.bin.sdp"]);
     }
 
     /// A short file's padding cut short by a kill pads the same at the
@@ -1390,13 +1415,28 @@ mod tests {
         open(&path, None).unwrap();
     }
 
+    /// The file a run holds stays open to other processes, which on
+    /// Windows a lock on the file itself would refuse; a lock sidecar
+    /// left by an earlier run refuses nothing.
+    #[test]
+    fn a_held_file_reads_and_a_left_lock_refuses_nothing() {
+        let scratch = Scratch::new("live");
+        let path = scratch.file("cells.bin");
+        fs::write(sidecar(&path, LOCK), "left").unwrap();
+        let held = open(&path, Some(vec![5; SIZE])).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), [5; SIZE]);
+        // the sidecar itself, locked, reads only once released on Windows
+        drop(held);
+        assert_eq!(
+            fs::read(sidecar(&path, LOCK)).unwrap(),
+            b"left",
+            "not truncated"
+        );
+    }
+
     /// The lock comes first: a run refused the file neither reads nor
     /// replaces it.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "a Windows lock is mandatory, and this reads the file a run holds"
-    )]
     fn a_run_refused_the_lock_leaves_the_file_alone() {
         let scratch = Scratch::new("order");
         let path = scratch.file("cells.bin");
@@ -1411,10 +1451,6 @@ mod tests {
     /// Runs opening one file at once: one has it, the others are
     /// refused, and the file is whole.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "a Windows lock is mandatory, and this reads the file a run holds"
-    )]
     fn of_runs_opening_the_file_at_once_one_has_it() {
         const RUNS: usize = 8;
         for round in 0..16 {
@@ -1518,6 +1554,10 @@ mod tests {
         assert!(peripheral.protected());
         assert_eq!(peripheral.cells(), [0x5a; SIZE]);
         assert!(peripheral.store.as_ref().unwrap().file.is_none());
+        assert!(
+            peripheral.store.as_ref().unwrap().lock.is_none(),
+            "released"
+        );
         protecting.restore(&unprotected).unwrap();
         assert!(!protecting.protected());
     }
