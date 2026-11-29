@@ -37,7 +37,7 @@ jobs:
           cargo --version
           rustup target add wasm32-unknown-unknown
       - run: |
-          sh scripts/install-wasm-bindgen.sh "$RUNNER_TEMP/wasm-bindgen"
+          bash scripts/install-wasm-bindgen.sh "$RUNNER_TEMP/wasm-bindgen"
           echo "$RUNNER_TEMP/wasm-bindgen" >> "$GITHUB_PATH"
       - run: make pages-test
       # The Makefile's PAGES_SITE, in Cargo's default target directory.

@@ -203,7 +203,7 @@ jobs:
       # rust-toolchain.toml's.  Crates already published are excluded,
       # as cargo refuses the whole workspace otherwise.
       - run: |
-          published=$(sh scripts/published-crates.sh)
+          published=$(bash scripts/published-crates.sh)
           set --
           for name in $published; do
             echo "already on crates.io: $name"
@@ -245,7 +245,7 @@ jobs:
           cargo --version
           rustup target add wasm32-unknown-unknown
       - run: |
-          sh scripts/install-wasm-bindgen.sh "$RUNNER_TEMP/wasm-bindgen"
+          bash scripts/install-wasm-bindgen.sh "$RUNNER_TEMP/wasm-bindgen"
           echo "$RUNNER_TEMP/wasm-bindgen" >> "$GITHUB_PATH"
       - run: make npm-package
       - name: Check the package's version is the tag's
