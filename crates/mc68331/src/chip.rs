@@ -879,10 +879,13 @@ impl Mc68331 {
             }
             // a sync, the board's or a peripheral's sync request, ends the
             // quantum only, not the run, unless the host's stop came with
-            // it (one left is taken below)
+            // it (one left is taken below) or the CPU ended the run itself
+            // (an exception stop), which reports as a request
             let synced = mem::take(&mut self.board.sync) | self.board.sync_request.get();
             stop = match run.stop {
-                Stop::Requested if !self.board.stop_taken && synced => Stop::Budget,
+                Stop::Requested if !self.board.stop_taken && synced && !self.cpu.ended_itself() => {
+                    Stop::Budget
+                }
                 other => other,
             };
             if limited {

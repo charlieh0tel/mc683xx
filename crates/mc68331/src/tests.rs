@@ -4207,6 +4207,32 @@ fn a_stop_asked_in_an_instruction_an_exception_stop_ends_stays_pending() {
 }
 
 #[test]
+fn an_exception_stop_where_a_peripheral_asks_for_a_sync_is_the_stop() {
+    // MOVE.W (CS1_BASE).L,($000001).L: the read asks for a sync, the
+    // write's address error stops the run, which is the exception stop,
+    // not a quantum's end
+    let program = [0x33f9, (CS1_BASE >> 16) as u16, CS1_BASE as u16, 0, 1];
+    let mut builder = Builder::default();
+    builder
+        .memory(
+            image(&program, ROM_BYTES),
+            MemoryKind::Rom,
+            &[ChipSelect::Boot],
+        )
+        .unwrap();
+    let syncer = Syncer(builder.sync_request());
+    builder.peripheral(syncer, &[cs(1)]).unwrap();
+    let mut chip = builder.build();
+    write_register(&mut chip, SIM + 0x50, CS1_BAR);
+    write_register(&mut chip, SIM + 0x52, CS1_FAST);
+    chip.cpu
+        .set_stop_on_exception(VectorSet::NONE.with(Vector::ADDRESS_ERROR));
+    let run = chip.run_for(Cycles::from_clocks(10_000));
+    assert_eq!(run.stop, Stop::Requested);
+    assert_eq!(chip.cpu().registers.pc.0, START, "nothing stacked");
+}
+
+#[test]
 fn a_stop_asked_by_a_peripheral_in_an_instruction_that_faults_stays_pending() {
     // MOVE.W (CS1_BASE).L,($000001).L: the read asks, the write faults
     let program = [0x33f9, (CS1_BASE >> 16) as u16, CS1_BASE as u16, 0, 1];
