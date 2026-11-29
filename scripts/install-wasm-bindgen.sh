@@ -6,8 +6,6 @@
 # crates/wasm/Cargo.toml's exact wasm-bindgen; a change to one is a
 # change to both, and to the checksum.
 #
-# CI runs it with `sh`, so it keeps to what dash runs too.
-#
 # usage: install-wasm-bindgen.sh DIRECTORY
 set -eu
 

@@ -9,8 +9,6 @@
 # every commit's author and committer, one `Name <address>` a line as
 # `git var` gives them.  scripts/test-commit-msg.sh tests both.
 #
-# CI runs it with `sh`, so it keeps to what dash runs too.
-#
 # In a message, lines starting with # are the editor's comments, not
 # the message.  A trailer line, an address, or the footer, rather than
 # any mention of them, so a message may describe this check.
