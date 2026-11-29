@@ -1714,6 +1714,10 @@ hand.  The keys are in `docs/board-files.md`.
   quanta change nothing.  `run_until` on such a board runs to `deadline`
   as time passes without the CPU, as the chip's run does, and ends
   `Halted` or `Background` if the CPU still is.
+  The chip has no `_quantized` form, nor a run until a predicate
+  (dropped 2026-11-28: no host asks for one): a host loop of
+  `run_until` to rising deadlines is one long run, and a code hook
+  that stops, a `StopRequest` or a run limit ends one mid-quantum.
   `Board::stop_request()` is the host's `BoardStopRequest`
   (not the core's: it holds the board weakly, so a peripheral may keep
   it, and stops the board's loop as well as the chip), which stops the
@@ -2932,8 +2936,10 @@ and `mc683xx.Machine` in Python (see Python).
   port's `UC_HOOK_INTR` with `emu_stop`), opt-in as faults are.
   The bare CPU's alone: `CpuControl` does not offer it, so a chip or
   board host cannot set it; a chip host wants the firmware's handlers
-  to run, as on hardware.  Offering it there later is additive
-  (decided 2026-11-26).  The chip's run end is ready for it: a sync
+  to run, as on hardware.  Not offered there: no host asks for it
+  (dropped 2026-11-28); a fault stop (`set_stop_on_fault`) or a code
+  hook on the handler's entry serves a chip or board host.  The chip's
+  run end still handles a CPU's own stop: a sync
   (the board's, a peripheral's `SyncRequest`) turns only the host's
   requested stop into a quantum's end, never one the CPU made itself
   (`Cpu::ended_itself`: an exception stop, an intercept), which
@@ -2946,10 +2952,10 @@ and `mc683xx.Machine` in Python (see Python).
   `Instructions`, `Steps`) as `limited`; it had counted those two as
   well, so an exception stop in a step was a completed step, its
   instruction undone: it fails as a hook's stop does
-  (`TargetError::Stopped`; fixed 2026-11-28).  Before a board host
-  gets the setting, the board's run loop needs the same care: it takes
-  the host's stop on any `Stop::Requested`, where the chip leaves it
-  pending after the CPU's own stop.
+  (`TargetError::Stopped`; fixed 2026-11-28).  Were a board host ever
+  given the setting, the board's run loop would need the same care: it
+  takes the host's stop on any `Stop::Requested`, where the chip leaves
+  it pending after the CPU's own stop.
 - **Hook context:** memory and invalid access hooks see the
   instruction's address (`pc`) and whether the cycle stacks a frame
   (`stacking`); `Cpu::instruction_registers` holds the registers as
