@@ -1,4 +1,4 @@
-.PHONY: hooks ci fmt-check licenses hook-test clippy features test docs deny bench singlestep-data singlestep musashi oracle python corpus \
+.PHONY: hooks ci fmt-check licenses hook-test clippy features test docs deny bench singlestep-data singlestep musashi oracle python mypy corpus \
 	firmware-path corpus-musashi unicorn corpus-unicorn corpus-oracles boot-smoke \
 	boot-diff reference-path smartclock-boards gdb echo-image demo-image wasm npm-package npm-test npm-types web-test \
 	pages pages-test
@@ -105,10 +105,7 @@ oracle: musashi
 # The Python bindings (mc683xx-python, PLAN.md Python), built with maturin
 # and tested with pytest in the ignored .venv, which the first run
 # creates (it needs the network then, and again when the tools'
-# pins change).  The type stubs are checked against the module with
-# mypy's stubtest; docs/python.md's examples, the tests, the benches,
-# the package and the scripts' Python with mypy --strict (AGENTS.md).
-# Not part of `ci`, which needs no Python.
+# pins change), then type checked (`mypy`).  Not part of `ci`, which needs no Python.
 VENV := $(CURDIR)/.venv
 PYTHON_CRATE := crates/python
 PYTHON_TOOLS := maturin==1.15.0 pytest==9.1.1 mypy==2.4.0
@@ -127,12 +124,19 @@ python: $(PYTHON_TOOLS_STAMP)
 	PYO3_PYTHON=$(VENV)/bin/python cargo test -p mc683xx-python --features python
 	VIRTUAL_ENV=$(VENV) $(VENV)/bin/maturin develop --quiet -m $(PYTHON_CRATE)/Cargo.toml
 	$(VENV)/bin/pytest -q $(PYTHON_CRATE)
-	$(VENV)/bin/python -m mypy.stubtest mc683xx \
-		--allowlist $(PYTHON_CRATE)/stubtest-allowlist.txt
-	$(VENV)/bin/python $(PYTHON_CRATE)/tests/doc_examples.py > $(VENV)/python_guide.py
-	$(VENV)/bin/mypy --strict $(VENV)/python_guide.py
-	$(VENV)/bin/mypy --strict $(PYTHON_CRATE)/tests $(PYTHON_CRATE)/benches \
-		$(PYTHON_CRATE)/python/mc683xx scripts/placement_bench.py scripts/placement_probe.py
+	$(MAKE) mypy PYTHON=$(VENV)/bin/python
+
+# The stubs against the installed module, then docs/python.md's
+# examples, the tests, the benches, the package and the scripts' Python
+# with mypy --strict (AGENTS.md), under PYTHON with mc683xx and mypy
+# installed; CI's python job runs it on its own wheel.
+PYTHON ?= python3
+mypy:
+	$(PYTHON) -m mypy.stubtest mc683xx --allowlist $(PYTHON_CRATE)/stubtest-allowlist.txt
+	$(PYTHON) -m mypy --strict -c "$$($(PYTHON) $(PYTHON_CRATE)/tests/doc_examples.py)"
+	$(PYTHON) -m mypy --strict $(PYTHON_CRATE)/tests $(PYTHON_CRATE)/benches \
+		$(PYTHON_CRATE)/python/mc683xx scripts/placement_bench.py scripts/placement_probe.py \
+		scripts/check_sdist_wheel.py
 
 # The smartclock firmware corpus (PLAN.md, Verification): HP's images,
 # never committed, read from SMARTCLOCK_FIRMWARE, smartclock's
