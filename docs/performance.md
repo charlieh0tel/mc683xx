@@ -1034,6 +1034,11 @@ What it does not reach:
   aliases the interpreter (above) can move or change strength from one
   build to the next.  That is expected, not a regression; compare
   builds over all eight places.
+- It does not steady every benchmark.  `peripherals/port_sensed`, a
+  pin a peripheral senses changing at each write, still moved 3% to 5%
+  across four function orders with it (2026-11-28), where
+  `port_unwired` moved 1%: compare it over several orders
+  (`--shuffle-sections`), not one build against another.
 
 ### Comparing placements
 
