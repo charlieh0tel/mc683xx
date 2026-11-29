@@ -58,7 +58,9 @@ jobs:
             { echo "tag $GITHUB_REF_NAME has no notes in its message"; exit 1; }
       - name: Check the tag names the workspace's version
         run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          # Every package's version, which must be one.
+          version=$(cargo metadata --no-deps --format-version 1 | \
+            jq -r '[.packages[].version] | unique | if length == 1 then .[0] else error("versions differ: \(.)") end')
           test "$GITHUB_REF_NAME" = "v$version" || \
             { echo "tag $GITHUB_REF_NAME is not v$version (Cargo.toml)"; exit 1; }
       - name: Check CI passed on the tagged commit
@@ -128,15 +130,7 @@ jobs:
         shell: bash
         run: |
           python -m pip wheel --no-deps -w "$RUNNER_TEMP/from-sdist" dist/*.tar.gz
-          python - "$RUNNER_TEMP"/from-sdist/*.whl <<'EOF'
-          import sys
-          import zipfile
-
-          names = set(zipfile.ZipFile(sys.argv[1]).namelist())
-          missing = sorted({"mc683xx/__init__.pyi", "mc683xx/py.typed"} - names)
-          if missing:
-              sys.exit(f"the sdist's wheel lacks {missing}")
-          EOF
+          python scripts/check_sdist_wheel.py "$RUNNER_TEMP"/from-sdist/*.whl
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-sdist
