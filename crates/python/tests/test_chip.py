@@ -41,11 +41,11 @@ MOVE_WORD_D0_TO_ABSOLUTE = 0x33C0
 MOVE_WORD_ABSOLUTE_TO_D1 = 0x3239
 
 
-def csbar(base):
+def csbar(base: int) -> int:
     return base >> 8 | BLOCK_64K
 
 
-def store_word(address, value):
+def store_word(address: int, value: int) -> list[int]:
     return [MOVE_WORD_IMMEDIATE_TO_ABSOLUTE, value, address >> 16, address & 0xFFFF]
 
 
@@ -58,7 +58,7 @@ WIRING = (
 )
 
 
-def rom(program):
+def rom(program: list[int]) -> bytes:
     """A ROM of NOPs: the reset vectors, the bus error and level 7
     autovectors, and `program` at START."""
     image = bytearray(struct.pack(">H", NOP) * (ROM_BYTES // 2))
@@ -72,97 +72,99 @@ def rom(program):
 class Recorder:
     """Records its cycles; reads as `value`."""
 
-    def __init__(self, value=0):
+    def __init__(self, value: int = 0) -> None:
         self.value = value
-        self.reads = []
-        self.writes = []
-        self.resets = []
+        self.reads: list[tuple[str | None, int, int]] = []
+        self.writes: list[tuple[str | None, int, int, int]] = []
+        self.resets: list[int] = []
 
-    def read(self, cycle):
+    def read(self, cycle: mc683xx.BusCycle) -> int:
         self.reads.append((cycle.select, cycle.address, cycle.size))
         return self.value
 
-    def write(self, cycle, value):
+    def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
         self.writes.append((cycle.select, cycle.address, cycle.size, value))
 
-    def reset(self, now):
+    def reset(self, now: int) -> None:
         self.resets.append(now)
 
 
 class Register:
     """Reads as the last word written, which it saves."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.value = 0
 
-    def read(self, cycle):
+    def read(self, cycle: mc683xx.BusCycle) -> int:
         return self.value
 
-    def write(self, cycle, value):
+    def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
         self.value = value
 
-    def save(self):
+    def save(self) -> bytes:
         return struct.pack(">H", self.value)
 
-    def restore(self, snapshot):
+    def restore(self, snapshot: bytes) -> None:
         (self.value,) = struct.unpack(">H", snapshot)
 
 
 class Fixed:
     """A model with no state: an empty snapshot."""
 
-    def save(self):
+    def save(self) -> bytes:
         return b""
 
-    def restore(self, snapshot):
+    def restore(self, snapshot: bytes) -> None:
         if snapshot:
             raise ValueError("not a Fixed snapshot")
 
 
 class Faulting(Recorder):
-    def read(self, cycle):
+    def read(self, cycle: mc683xx.BusCycle) -> int:
         raise mc683xx.BusError()
 
 
 class Broken(Recorder):
-    def read(self, cycle):
+    def read(self, cycle: mc683xx.BusCycle) -> int:
         return 1 // 0
 
 
 class Alarm:
     """A model whose interrupt output asserts at `at`."""
 
-    def __init__(self, at):
+    def __init__(self, at: int) -> None:
         self.at = at
         self.now = 0
-        self.advanced = []
+        self.advanced: list[int] = []
 
-    def next_event(self):
+    def next_event(self) -> int | None:
         return self.at if self.now < self.at else None
 
-    def advance(self, now):
+    def advance(self, now: int) -> None:
         self.now = now
         self.advanced.append(now)
 
-    def interrupt_request(self):
+    def interrupt_request(self) -> bool:
         return self.now >= self.at
 
 
-def foreign_peripheral():
+def foreign_peripheral() -> mc683xx.PeripheralId:
     """A peripheral id no test's builder gave: another builder's, past
     theirs."""
     other = mc683xx.Builder()
     return [other.unwired_peripheral(Recorder()) for _ in range(16)][-1]
 
 
-def foreign_memory():
+def foreign_memory() -> mc683xx.MemoryId:
     """A memory id no test's builder gave: another builder's, past
     theirs."""
     other = mc683xx.Builder()
     return [other.fixed_memory(bytes(2048), base * 2048) for base in range(16)][-1]
 
 
-def board(program, peripheral):
+def board(
+    program: list[int], peripheral: mc683xx.MappedPeripheral
+) -> tuple[mc683xx.Builder, mc683xx.MemoryId, mc683xx.PeripheralId]:
     builder = mc683xx.Builder()
     builder.memory(rom(program), ["CSBOOT"], writable=False)
     ram = builder.memory(bytes(RAM_BYTES), ["CS0"])
@@ -170,7 +172,7 @@ def board(program, peripheral):
     return builder, ram, number
 
 
-def test_a_program_reaches_the_peripheral():
+def test_a_program_reaches_the_peripheral() -> None:
     program = WIRING + [
         MOVEQ | 0x42,
         MOVE_WORD_D0_TO_ABSOLUTE, PERIPHERAL_BASE >> 16, 0x0010,
@@ -193,7 +195,7 @@ def test_a_program_reaches_the_peripheral():
     assert chip.registers()["D0"] == 0x42
 
 
-def test_bus_error_from_a_peripheral_takes_the_exception():
+def test_bus_error_from_a_peripheral_takes_the_exception() -> None:
     program = WIRING + [MOVE_WORD_ABSOLUTE_TO_D1, PERIPHERAL_BASE >> 16, 0x0020]
     builder, ram, _ = board(program, Faulting())
     chip = builder.build()
@@ -207,7 +209,7 @@ def test_bus_error_from_a_peripheral_takes_the_exception():
     assert word == 0xC000 | 4 * BUS_ERROR
 
 
-def test_a_peripheral_exception_is_raised_by_run():
+def test_a_peripheral_exception_is_raised_by_run() -> None:
     program = WIRING + [MOVE_WORD_ABSOLUTE_TO_D1, PERIPHERAL_BASE >> 16, 0x0020]
     builder, _, _ = board(program, Broken())
     chip = builder.build()
@@ -225,7 +227,7 @@ def test_a_peripheral_exception_is_raised_by_run():
 
 
 class BrokenWrite(Recorder):
-    def write(self, cycle, value):
+    def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
         raise ZeroDivisionError
 
 
@@ -233,7 +235,7 @@ class BrokenWrite(Recorder):
 RAM_TO_PERIPHERAL = [0x33F9, RAM_BASE >> 16, 0, PERIPHERAL_BASE >> 16, 0x0020]
 
 
-def test_a_peripheral_exception_where_a_hook_stops_the_run_leaves_no_request():
+def test_a_peripheral_exception_where_a_hook_stops_the_run_leaves_no_request() -> None:
     # the read's hook stops the run, the write raises
     builder, _, _ = board(WIRING + RAM_TO_PERIPHERAL, BrokenWrite())
     stop = builder.stop_request()
@@ -249,14 +251,15 @@ def test_a_peripheral_exception_where_a_hook_stops_the_run_leaves_no_request():
 class AskingBrokenWrite(Recorder):
     """Asks the run to stop through `stop`, then raises, at each write."""
 
-    stop = None
+    stop: mc683xx.StopRequest | None = None
 
-    def write(self, cycle, value):
+    def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
+        assert self.stop is not None
         self.stop.request()
         raise ZeroDivisionError
 
 
-def test_a_host_s_stop_asked_with_a_peripheral_exception_stays_pending():
+def test_a_host_s_stop_asked_with_a_peripheral_exception_stays_pending() -> None:
     peripheral = AskingBrokenWrite()
     builder, _, _ = board(WIRING + RAM_TO_PERIPHERAL, peripheral)
     peripheral.stop = builder.stop_request()
@@ -271,7 +274,7 @@ def test_a_host_s_stop_asked_with_a_peripheral_exception_stays_pending():
     assert not peripheral.stop.pending
 
 
-def test_tracing_sees_peripheral_cycles_and_exceptions():
+def test_tracing_sees_peripheral_cycles_and_exceptions() -> None:
     program = WIRING + [
         MOVE_WORD_ABSOLUTE_TO_D1, PERIPHERAL_BASE >> 16, 0x0020,
     ]
@@ -301,7 +304,7 @@ def test_tracing_sees_peripheral_cycles_and_exceptions():
     assert chip.instructions > 5
 
 
-def test_a_model_interrupts_on_time():
+def test_a_model_interrupts_on_time() -> None:
     builder, _, _ = board(WIRING, Recorder())
     alarm = Alarm(5000)
     number = builder.unwired_peripheral(alarm)
@@ -316,7 +319,7 @@ def test_a_model_interrupts_on_time():
     assert chip.read_register("PC") > LEVEL_7_HANDLER
 
 
-def test_the_irq_pins():
+def test_the_irq_pins() -> None:
     builder, _, _ = board(WIRING, Recorder())
     builder.set_autovector(7)
     chip = builder.build()
@@ -331,21 +334,21 @@ def test_the_irq_pins():
         chip.set_interrupt_pin(0, True)
 
 
-def test_resets_are_events():
+def test_resets_are_events() -> None:
     peripheral = Recorder()
     builder, _, _ = board([NOP], peripheral)
     chip = builder.build()
     chip.run_for(100)
     chip.reset()
-    events = chip.take_events()
-    assert [type(event) for event in events] == [mc683xx.Event.Reset] * 2
-    assert (events[0].now, events[0].cause) == (0, mc683xx.ResetCause.POWER_ON)
-    assert events[1].cause == mc683xx.ResetCause.EXTERNAL
-    assert peripheral.resets == [0, events[1].now]
+    first, second = chip.take_events()
+    assert isinstance(first, mc683xx.Event.Reset) and isinstance(second, mc683xx.Event.Reset)
+    assert (first.now, first.cause) == (0, mc683xx.ResetCause.POWER_ON)
+    assert second.cause == mc683xx.ResetCause.EXTERNAL
+    assert peripheral.resets == [0, second.now]
     assert chip.take_events() == []
 
 
-def test_an_event_the_bindings_cannot_convert_is_unknown():
+def test_an_event_the_bindings_cannot_convert_is_unknown() -> None:
     event = mc683xx.Event.Unknown(5, "reset (power-on)")
     assert isinstance(event, mc683xx.Event)
     assert (event.now, event.text) == (5, "reset (power-on)")
@@ -356,7 +359,7 @@ def test_an_event_the_bindings_cannot_convert_is_unknown():
             raise AssertionError(event)
 
 
-def test_a_reset_with_breakpoint_enters_background_mode_before_the_first_instruction():
+def test_a_reset_with_breakpoint_enters_background_mode_before_the_first_instruction() -> None:
     builder, _, _ = board([NOP], Recorder())
     chip = builder.build()
     assert chip.background is None
@@ -369,7 +372,7 @@ def test_a_reset_with_breakpoint_enters_background_mode_before_the_first_instruc
     assert (chip.read_register("PC"), chip.instructions) == (START, instructions)
 
 
-def test_go_resumes_and_halt_stops():
+def test_go_resumes_and_halt_stops() -> None:
     builder, _, _ = board([NOP], Recorder())
     chip = builder.build()
     chip.reset_with_breakpoint()
@@ -384,7 +387,7 @@ def test_go_resumes_and_halt_stops():
     assert chip.read_register("PC") == pc
 
 
-def test_step_runs_one_instruction():
+def test_step_runs_one_instruction() -> None:
     builder, _, _ = board([NOP], Recorder())
     chip = builder.build()
     chip.reset_with_breakpoint()
@@ -393,7 +396,7 @@ def test_step_runs_one_instruction():
     assert chip.background == mc683xx.Entry.Breakpoint()
 
 
-def test_bkpt_halts_with_background_mode_and_is_vector_12_without():
+def test_bkpt_halts_with_background_mode_and_is_vector_12_without() -> None:
     # the stack in RAM, wired
     builder, _, _ = board(WIRING + [NOP] * 8, Recorder())
     chip = builder.build()
@@ -413,7 +416,7 @@ def test_bkpt_halts_with_background_mode_and_is_vector_12_without():
     assert chip.background == mc683xx.Entry.Breakpoint()
 
 
-def test_background_controls_need_background_mode():
+def test_background_controls_need_background_mode() -> None:
     builder, _, _ = board([NOP], Recorder())
     chip = builder.build()
     # the power-on reset leaves background mode disabled
@@ -434,7 +437,7 @@ def test_background_controls_need_background_mode():
     assert chip.background is None
 
 
-def test_the_builder_s_ids_are_opaque():
+def test_the_builder_s_ids_are_opaque() -> None:
     builder, ram, number = board([NOP], Recorder())
     assert isinstance(ram, mc683xx.MemoryId)
     assert isinstance(number, mc683xx.PeripheralId)
@@ -442,18 +445,18 @@ def test_the_builder_s_ids_are_opaque():
     assert int(shown) >= 0 and repr(ram) == f"MemoryId({shown})"
     assert str(number).startswith("peripheral ")
     with pytest.raises(TypeError):
-        builder.set_interrupt(0, 1)
+        builder.set_interrupt(0, 1)  # type: ignore[arg-type]
     chip = builder.build()
     assert len({ram, ram}) == 1
     with pytest.raises(TypeError):
-        chip.memory(0)
+        chip.memory(0)  # type: ignore[arg-type]
     other = mc683xx.Builder()
     foreign = [other.unwired_peripheral(Recorder()) for _ in range(2)][-1]
     with pytest.raises(KeyError, match="no peripheral"):
         chip.peripheral(foreign)
 
 
-def test_registers_and_memory():
+def test_registers_and_memory() -> None:
     builder, ram, _ = board([NOP], Recorder())
     chip = builder.build()
     chip.write_register("d3", 0xDEADBEEF)
@@ -481,7 +484,7 @@ def test_registers_and_memory():
     assert chip.system_hz == 32768 * 256
 
 
-def test_wiring_mistakes():
+def test_wiring_mistakes() -> None:
     builder = mc683xx.Builder()
     with pytest.raises(ValueError):
         builder.memory(bytes(100), ["CSBOOT"])
@@ -491,7 +494,7 @@ def test_wiring_mistakes():
     with pytest.raises(ValueError):
         builder.peripheral(Recorder(), ["CSBOOT"])
     with pytest.raises(TypeError):
-        builder.peripheral(object(), ["CS2"])
+        builder.peripheral(object(), ["CS2"])  # type: ignore[arg-type]
     with pytest.raises(KeyError):
         builder.set_interrupt(foreign_peripheral(), 1)
     with pytest.raises(ValueError):
@@ -503,7 +506,7 @@ def test_wiring_mistakes():
         builder.build()
 
 
-def test_an_external_clock():
+def test_an_external_clock() -> None:
     builder = mc683xx.Builder(external_hz=16_000_000)
     builder.memory(rom([NOP]), ["CSBOOT"], writable=False)
     assert builder.build().system_hz == 16_000_000
@@ -536,26 +539,26 @@ BRA_SHORT = 0x6000
 DBRA_D3 = 0x51CB
 
 
-def store_byte(address, value):
+def store_byte(address: int, value: int) -> list[int]:
     return [MOVE_BYTE_IMMEDIATE_TO_ABSOLUTE, value, address >> 16, address & 0xFFFF]
 
 
-def load_word(address, register):
+def load_word(address: int, register: int) -> list[int]:
     return [MOVE_WORD_ABSOLUTE_TO_D0 | register << 9, address >> 16, address & 0xFFFF]
 
 
-def short_branch(opcode, words_back):
+def short_branch(opcode: int, words_back: int) -> int:
     """A short branch to `words_back` words before the word after it."""
     return opcode | (-2 * words_back) & 0xFF
 
 
-def booting(program):
+def booting(program: list[int]) -> mc683xx.Builder:
     builder = mc683xx.Builder()
     builder.memory(rom(program), ["CSBOOT"], writable=False)
     return builder
 
 
-def test_the_sci_echoes_what_the_host_sends():
+def test_the_sci_echoes_what_the_host_sends() -> None:
     # SCBR 1; TE and RE; then each frame received is sent back
     poll = load_word(SCSR, 1) + [ANDI_WORD_D1, SCSR_RDRF]
     poll += [short_branch(BEQ_SHORT, len(poll) + 1)]
@@ -584,26 +587,26 @@ def test_the_sci_echoes_what_the_host_sends():
 class Peripheral:
     """A QSPI peripheral answering `value`."""
 
-    def __init__(self, value):
+    def __init__(self, value: int) -> None:
         self.value = value
-        self.transfers = []
-        self.levels = []
-        self.clocks = []
-        self.transfer_clocks = []
+        self.transfers: list[tuple[int, int, int]] = []
+        self.levels: list[int] = []
+        self.clocks: list[mc683xx.QspiClock] = []
+        self.transfer_clocks: list[mc683xx.QspiClock] = []
 
-    def transfer(self, transfer):
+    def transfer(self, transfer: mc683xx.QspiTransfer) -> int:
         self.transfers.append((transfer.chip_selects, transfer.out, transfer.bits))
         self.transfer_clocks.append(transfer.clock)
         return self.value
 
-    def set_chip_selects(self, levels, now):
+    def set_chip_selects(self, levels: int, now: int) -> None:
         self.levels.append(levels)
 
-    def set_clock(self, clock, now):
+    def set_clock(self, clock: mc683xx.QspiClock, now: int) -> None:
         self.clocks.append(clock)
 
 
-def test_a_qspi_transfer_reaches_the_peripheral():
+def test_a_qspi_transfer_reaches_the_peripheral() -> None:
     # PCS[3:0], MOSI and MISO the QSPI's, PCS[3:0], SCK and MOSI outputs,
     # PCS high; one entry to PCS 0101, BITSE clear: 8 bits
     # at SPBR 2; then a wait and RR[0] to D2 (QSMRM 4.3)
@@ -645,21 +648,21 @@ def test_a_qspi_transfer_reaches_the_peripheral():
     with pytest.raises(ValueError, match="port C has no inputs"):
         chip.set_pins(mc683xx.Port.C, 0xFF, 0xFF)
     with pytest.raises(TypeError):
-        mc683xx.Builder().set_qspi(object())
+        mc683xx.Builder().set_qspi(object())  # type: ignore[arg-type]
 
 
 class EntryPeripheral:
     """A QSPI peripheral that keeps each transfer's queue entry."""
 
-    def __init__(self):
-        self.transfers = []
+    def __init__(self) -> None:
+        self.transfers: list[tuple[int, int, int, int]] = []
 
-    def transfer(self, transfer):
+    def transfer(self, transfer: mc683xx.QspiTransfer) -> int:
         self.transfers.append((transfer.entry, transfer.chip_selects, transfer.out, transfer.bits))
         return 0
 
 
-def test_a_qspi_peripheral_is_told_the_entry():
+def test_a_qspi_peripheral_is_told_the_entry() -> None:
     # one entry, 3: NEWQP and ENDQP in SPCR2 (QSMRM 4.2.4)
     spcr2, entry = QSM + 0x1C, 3
     program = (
@@ -679,7 +682,7 @@ def test_a_qspi_peripheral_is_told_the_entry():
     assert peripheral.transfers == [(entry, 0b0101, 0x34, 8)]
 
 
-def test_the_host_masters_the_qspi_as_a_slave():
+def test_the_host_masters_the_qspi_as_a_slave() -> None:
     # MISO an output, MOSI and PCS0/SS inputs; BITS 8, slave; ENDQP 0
     # (MC68331UM 6.3.5.3)
     program = (
@@ -703,7 +706,7 @@ def test_the_host_masters_the_qspi_as_a_slave():
         chip.qspi_slave_shift(0, 17, 10)
 
 
-def test_a_gpt_output_compare_toggles_its_pin():
+def test_a_gpt_output_compare_toggles_its_pin() -> None:
     # OC2 toggles at TCNT $1000; TCNT counts the system clock / 4
     program = store_word(TCTL1, TCTL1_OC2_TOGGLE) + store_word(TOC2, 0x1000)
     chip = booting(program).build()
@@ -755,7 +758,7 @@ PGP0 = 0x01
 
 
 @pytest.mark.parametrize("pwm_first", [True, False])
-def test_output_changes_keep_the_order_of_a_pwm_edge_and_a_port_gp_change(pwm_first):
+def test_output_changes_keep_the_order_of_a_pwm_edge_and_a_port_gp_change(pwm_first: bool) -> None:
     chip = mc683xx.Builder().build()
     chip.set_report_pwm_edges(mc683xx.Channel.A, True)
     chip.bus_write(PORTGP_WORD, 2, DDRGP_PGP0_HIGH)
@@ -772,7 +775,7 @@ def test_output_changes_keep_the_order_of_a_pwm_edge_and_a_port_gp_change(pwm_fi
     assert chip.take_pwm_changes() == []
 
 
-def test_each_take_leaves_what_the_others_give():
+def test_each_take_leaves_what_the_others_give() -> None:
     chip = mc683xx.Builder().build()
     chip.set_report_pwm_edges(mc683xx.Channel.A, True)
     chip.bus_write(PORTGP_WORD, 2, DDRGP_PGP0_HIGH)
@@ -794,7 +797,7 @@ CPR_32_DIVISOR = 32
 OC1_PIN = 0x08
 
 
-def test_cprout_edges_come_at_tcnts_clock():
+def test_cprout_edges_come_at_tcnts_clock() -> None:
     chip = booting(store_word(TMSK, TMSK2_CPROUT_CPR_32)).build()
     chip.run_for(1000)
     assert chip.take_port_changes()[-1][1:] == (mc683xx.Port.GP, OC1_PIN, 0)
@@ -811,7 +814,7 @@ def test_cprout_edges_come_at_tcnts_clock():
     chip.set_report_oc1_clock_edges(False)
 
 
-def test_every_rsr_cause_is_a_reset_cause():
+def test_every_rsr_cause_is_a_reset_cause() -> None:
     builder, _, number = board([NOP], Recorder())
     causes = [
         mc683xx.ResetCause.EXTERNAL,
@@ -826,7 +829,7 @@ def test_every_rsr_cause_is_a_reset_cause():
     builder.set_reset_scope(number, causes)
 
 
-def test_a_reset_scope_keeps_a_peripheral_out_of_the_watchdog_reset():
+def test_a_reset_scope_keeps_a_peripheral_out_of_the_watchdog_reset() -> None:
     peripheral, kept = Recorder(), Recorder()
     builder, _, _ = board([NOP], peripheral)
     number = builder.unwired_peripheral(kept)
@@ -842,13 +845,15 @@ def test_a_reset_scope_keeps_a_peripheral_out_of_the_watchdog_reset():
     chip.run_for(512 * 256 + 100)
     chip.reset()
     events = chip.take_events()
-    assert [event.cause for event in events] == [
+    resets = [event for event in events if isinstance(event, mc683xx.Event.Reset)]
+    assert resets == events
+    assert [event.cause for event in resets] == [
         mc683xx.ResetCause.POWER_ON,
         mc683xx.ResetCause.WATCHDOG,
         mc683xx.ResetCause.EXTERNAL,
     ]
     assert len(peripheral.resets) == 3
-    assert kept.resets == [0, events[2].now]
+    assert kept.resets == [0, resets[2].now]
 
 
 # Port E's registers and PE0 (MC68331UM Table D-3, D.3.6 to D.3.8).
@@ -856,7 +861,7 @@ PORTE0, DDRE, PEPAR = SIM + 0x10, SIM + 0x14, SIM + 0x16
 PE0 = 0x01
 
 
-def test_the_host_sees_a_pulse_on_a_port_pin():
+def test_the_host_sees_a_pulse_on_a_port_pin() -> None:
     program = (
         store_word(PEPAR, 0xFF & ~PE0)
         + store_word(DDRE, PE0)
@@ -887,7 +892,7 @@ PAGE_BYTES = 2048
 RAM_WORD = RAM_BASE + 0x10
 
 
-def ram_round_trip():
+def ram_round_trip() -> list[int]:
     """Writes D0 to RAM_WORD, then reads it back into D1."""
     return WIRING + [
         MOVE_WORD_D0_TO_ABSOLUTE, RAM_WORD >> 16, RAM_WORD & 0xFFFF,
@@ -895,14 +900,14 @@ def ram_round_trip():
     ]
 
 
-def test_a_code_hook_stops_before_its_instruction():
+def test_a_code_hook_stops_before_its_instruction() -> None:
     builder, ram, _ = board(ram_round_trip(), Recorder())
     chip = builder.build()
     chip.write_register("A7", RAM_BASE + 0x100)
     chip.set_memory(ram, 0x100, struct.pack(">I", 0xCAFEF00D))
-    seen = []
+    seen: list[mc683xx.Instruction] = []
 
-    def at(instruction):
+    def at(instruction: mc683xx.Instruction) -> bool:
         seen.append(instruction)
         return True
 
@@ -926,11 +931,16 @@ def test_a_code_hook_stops_before_its_instruction():
     assert not chip.remove_hook(hook)
 
 
-def test_a_block_hook_sees_a_handler_start():
+def test_a_block_hook_sees_a_handler_start() -> None:
     builder, _, _ = board(WIRING + [MOVE_WORD_ABSOLUTE_TO_D1, PERIPHERAL_BASE >> 16, 0x0020], Faulting())
     chip = builder.build()
-    starts = []
-    hook = chip.add_block_hook(lambda i: starts.append(i.pc) or i.pc == BUS_ERROR_HANDLER)
+    starts: list[int] = []
+
+    def start(i: mc683xx.Instruction) -> bool:
+        starts.append(i.pc)
+        return i.pc == BUS_ERROR_HANDLER
+
+    hook = chip.add_block_hook(start)
     run = chip.run_for(2000)
     assert run.stop == mc683xx.Stop.Hook(hook)
     # the first block from reset, then the handler's
@@ -938,11 +948,16 @@ def test_a_block_hook_sees_a_handler_start():
     assert chip.read_register("PC") == BUS_ERROR_HANDLER
 
 
-def test_a_pc_write_after_a_stop_starts_a_block():
+def test_a_pc_write_after_a_stop_starts_a_block() -> None:
     builder, _, _ = board(ram_round_trip(), Recorder())
     chip = builder.build()
-    starts = []
-    chip.add_block_hook(lambda i: starts.append(i.pc) or False)
+    starts: list[int] = []
+
+    def start(i: mc683xx.Instruction) -> bool:
+        starts.append(i.pc)
+        return False
+
+    chip.add_block_hook(start)
     hook = chip.add_code_hook(lambda i: True, AFTER_WIRING, AFTER_WIRING)
     assert chip.run_for(2000).stop == mc683xx.Stop.Hook(hook)
     assert starts == [START]
@@ -952,21 +967,23 @@ def test_a_pc_write_after_a_stop_starts_a_block():
     assert starts[:2] == [START, second_move]
 
 
-def test_a_chip_s_opcode_hook_stops_before_its_opcode_alone():
+def test_a_chip_s_opcode_hook_stops_before_its_opcode_alone() -> None:
     builder, _, _ = board(ram_round_trip(), Recorder())
     chip = builder.build()
-    seen = []
-    hook = chip.add_code_hook(
-        lambda instruction: seen.append(instruction.opcode) or True,
-        opcode=(0xFFFF, MOVE_WORD_ABSOLUTE_TO_D1),
-    )
+    seen: list[int | None] = []
+
+    def at(instruction: mc683xx.Instruction) -> bool:
+        seen.append(instruction.opcode)
+        return True
+
+    hook = chip.add_code_hook(at, opcode=(0xFFFF, MOVE_WORD_ABSOLUTE_TO_D1))
     run = chip.run_for(2000)
     assert run.stop == mc683xx.Stop.Hook(hook)
     assert seen == [MOVE_WORD_ABSOLUTE_TO_D1]
     assert chip.read_register("PC") == AFTER_WIRING + 6
 
 
-def test_a_chip_s_coverage_records_its_instructions():
+def test_a_chip_s_coverage_records_its_instructions() -> None:
     builder, _, _ = board(ram_round_trip(), Recorder())
     chip = builder.build()
     coverage = chip.add_coverage(START, START + 0xFF, "execute")
@@ -980,12 +997,18 @@ def test_a_chip_s_coverage_records_its_instructions():
     assert chip.coverage(coverage) is None
 
 
-def test_memory_hooks_see_reads_and_writes():
+def test_memory_hooks_see_reads_and_writes() -> None:
     builder, _, _ = board(ram_round_trip(), Recorder())
     chip = builder.build()
     chip.write_register("D0", 0x1234)
-    writes, reads = [], []
-    write_hook = chip.add_write_hook(lambda a: writes.append(a) or True, RAM_BASE, RAM_BASE + PAGE_BYTES - 1)
+    writes: list[mc683xx.MemoryAccess] = []
+    reads: list[mc683xx.MemoryAccess] = []
+
+    def write(a: mc683xx.MemoryAccess) -> bool:
+        writes.append(a)
+        return True
+
+    write_hook = chip.add_write_hook(write, RAM_BASE, RAM_BASE + PAGE_BYTES - 1)
     chip.add_read_hook(lambda a: reads.append(a), RAM_BASE, RAM_BASE + PAGE_BYTES - 1)
     run = chip.run_for(2000)
     assert run.stop == mc683xx.Stop.Hook(write_hook)
@@ -1000,11 +1023,11 @@ def test_memory_hooks_see_reads_and_writes():
     assert chip.read_register("D1") == 0x1234
 
 
-def test_a_pre_read_hook_answers_a_read_of_ram_and_peeks_it():
+def test_a_pre_read_hook_answers_a_read_of_ram_and_peeks_it() -> None:
     builder, _, _ = board(ram_round_trip(), Recorder())
     chip = builder.build()
     chip.write_register("D0", 0x1234)
-    seen = []
+    seen: list[tuple[int, int, bytes, bytes]] = []
 
     def answer(read: mc683xx.PendingRead, data: bytearray) -> None:
         seen.append((read.address, read.size, bytes(data), read.peek_bytes(RAM_WORD, 2)))
@@ -1017,11 +1040,11 @@ def test_a_pre_read_hook_answers_a_read_of_ram_and_peeks_it():
     assert chip.peek_bytes(RAM_WORD, 2) == b"\x12\x34"
 
 
-def test_a_pre_write_hook_replaces_a_write_to_ram():
+def test_a_pre_write_hook_replaces_a_write_to_ram() -> None:
     builder, _, _ = board(ram_round_trip(), Recorder())
     chip = builder.build()
     chip.write_register("D0", 0x1234)
-    seen = []
+    seen: list[tuple[int, int, bytes, bool]] = []
 
     def replace(write: mc683xx.PendingWrite, data: bytearray) -> None:
         seen.append((write.address, write.size, bytes(data), write.stacking))
@@ -1034,12 +1057,18 @@ def test_a_pre_write_hook_replaces_a_write_to_ram():
     assert chip.peek_bytes(RAM_WORD, 2) == b"\xab\xcd"
 
 
-def test_an_invalid_hook_and_an_exception_hook_see_a_bus_error():
+def test_an_invalid_hook_and_an_exception_hook_see_a_bus_error() -> None:
     builder, _, _ = board(WIRING + [MOVE_WORD_ABSOLUTE_TO_D1, PERIPHERAL_BASE >> 16, 0x0020], Faulting())
     chip = builder.build()
-    invalid, entered = [], []
+    invalid: list[mc683xx.InvalidAccess] = []
+    entered: list[mc683xx.ExceptionEntry] = []
     chip.add_invalid_hook(invalid.append)
-    hook = chip.add_exception_hook(lambda e: entered.append(e) or True)
+
+    def enter(e: mc683xx.ExceptionEntry) -> bool:
+        entered.append(e)
+        return True
+
+    hook = chip.add_exception_hook(enter)
     run = chip.run_for(2000)
     assert run.stop == mc683xx.Stop.Hook(hook)
     (access,) = invalid
@@ -1053,10 +1082,10 @@ def test_an_invalid_hook_and_an_exception_hook_see_a_bus_error():
     assert chip.read_register("PC") == BUS_ERROR_HANDLER
 
 
-def test_an_exception_return_hook_installs_and_goes():
+def test_an_exception_return_hook_installs_and_goes() -> None:
     builder, _, _ = board(WIRING + [short_branch(BRA_SHORT, 1)], Faulting())
     chip = builder.build()
-    returned = []
+    returned: list[mc683xx.ExceptionReturn] = []
     hook = chip.add_exception_return_hook(returned.append)
     chip.run_for(1000)
     assert returned == []
@@ -1064,7 +1093,7 @@ def test_an_exception_return_hook_installs_and_goes():
     assert not chip.remove_hook(hook)
 
 
-def test_an_invalid_hook_stops_once_the_exception_is_taken():
+def test_an_invalid_hook_stops_once_the_exception_is_taken() -> None:
     builder, _, _ = board(WIRING + [MOVE_WORD_ABSOLUTE_TO_D1, PERIPHERAL_BASE >> 16, 0x0020], Faulting())
     chip = builder.build()
     hook = chip.add_invalid_hook(lambda a: True)
@@ -1072,12 +1101,12 @@ def test_an_invalid_hook_stops_once_the_exception_is_taken():
     assert chip.read_register("PC") == BUS_ERROR_HANDLER
 
 
-def test_a_hook_exception_is_raised_by_run():
+def test_a_hook_exception_is_raised_by_run() -> None:
     builder, _, _ = board(ram_round_trip(), Recorder())
     chip = builder.build()
 
-    def broken(instruction):
-        return 1 // 0
+    def broken(instruction: mc683xx.Instruction) -> None:
+        raise ZeroDivisionError
 
     chip.add_code_hook(broken, AFTER_WIRING, AFTER_WIRING)
     with pytest.raises(ZeroDivisionError):
@@ -1086,25 +1115,34 @@ def test_a_hook_exception_is_raised_by_run():
     # once, and the next run is not stopped by it
     assert chip.run_for(2000).stop == mc683xx.Stop.Budget()
     with pytest.raises(TypeError):
-        chip.add_code_hook(42)
+        chip.add_code_hook(42)  # type: ignore[arg-type]
 
 
-def test_a_hook_cannot_call_into_the_running_chip():
+def test_a_hook_cannot_call_into_the_running_chip() -> None:
     builder, _, _ = board(ram_round_trip(), Recorder())
     chip = builder.build()
-    chip.add_code_hook(lambda i: chip.read_register("D0"), AFTER_WIRING, AFTER_WIRING)
+
+    def read_d0(i: mc683xx.Instruction) -> None:
+        chip.read_register("D0")
+
+    chip.add_code_hook(read_d0, AFTER_WIRING, AFTER_WIRING)
     # the chip is borrowed by its run
     with pytest.raises(RuntimeError):
         chip.run_for(2000)
     assert chip.read_register("PC") == AFTER_WIRING
 
 
-def test_a_write_to_a_protected_page_is_a_bus_error():
+def test_a_write_to_a_protected_page_is_a_bus_error() -> None:
     builder, _, _ = board(ram_round_trip(), Recorder())
     chip = builder.build()
     chip.protect(mc683xx.Space.SUPERVISOR, RAM_BASE, PAGE_BYTES, "rx")
-    invalid = []
-    chip.add_invalid_hook(lambda a: invalid.append(a) or True)
+    invalid: list[mc683xx.InvalidAccess] = []
+
+    def refuse(a: mc683xx.InvalidAccess) -> bool:
+        invalid.append(a)
+        return True
+
+    chip.add_invalid_hook(refuse)
     chip.run_for(2000)
     (access,) = invalid
     assert (access.address, access.kind, access.reason) == (
@@ -1117,7 +1155,9 @@ def test_a_write_to_a_protected_page_is_a_bus_error():
         chip.protect(mc683xx.Space.USER, RAM_BASE, PAGE_BYTES, "rq")
 
 
-def counting(*models, qspi=None):
+def counting(
+    *models: object, qspi: mc683xx.SpiPeripheral | None = None
+) -> tuple[mc683xx.Mc68331, mc683xx.MemoryId, mc683xx.PeripheralId]:
     """A loop that counts D0 and stores it in RAM and to the peripheral, a
     `Register`, whose cycles the trace sees; `models` on no pin, `qspi`
     on the QSPI.  The chip, the RAM's id and the `Register`'s."""
@@ -1138,7 +1178,9 @@ def counting(*models, qspi=None):
     return chip, ram, register
 
 
-def traced(chip, ram, budget):
+def traced(
+    chip: mc683xx.Mc68331, ram: mc683xx.MemoryId, budget: int
+) -> tuple[list[tuple[int, int, bool, int]], dict[str, int], int, bytes]:
     chip.run_for(budget)
     cycles = [
         (e.now, e.address, e.write, e.value)
@@ -1148,7 +1190,7 @@ def traced(chip, ram, budget):
     return cycles, chip.registers(), chip.now, chip.memory(ram)
 
 
-def test_a_restored_chip_runs_the_same():
+def test_a_restored_chip_runs_the_same() -> None:
     chip, ram, _ = counting()
     chip.run_for(3000)
     chip.take_events()
@@ -1166,10 +1208,11 @@ def test_a_restored_chip_runs_the_same():
     assert traced(other, other_ram, 5000) == first
 
 
-def test_a_snapshot_holds_the_peripherals():
+def test_a_snapshot_holds_the_peripherals() -> None:
     chip, _, register = counting()
     chip.run_for(3000)
     peripheral = chip.peripheral(register)
+    assert isinstance(peripheral, Register)
     snapshot = chip.save()
     value = peripheral.value
     assert value > 0
@@ -1179,7 +1222,7 @@ def test_a_snapshot_holds_the_peripherals():
     assert peripheral.value == value
 
 
-def test_a_peripheral_without_save_fails_the_save_naming_it():
+def test_a_peripheral_without_save_fails_the_save_naming_it() -> None:
     chip, _, _ = counting(Fixed(), Recorder())
     with pytest.raises(mc683xx.StateError, match="^peripheral 2: a Python peripheral cannot save its state$"):
         chip.save()
@@ -1191,24 +1234,24 @@ def test_a_peripheral_without_save_fails_the_save_naming_it():
 class SaveOnly:
     """A model, on the bus or the QSPI, with `save` but no `restore`."""
 
-    def transfer(self, transfer):
+    def transfer(self, transfer: mc683xx.QspiTransfer) -> int:
         return 0
 
-    def save(self):
+    def save(self) -> bytes:
         return b""
 
 
 class RestoreOnly:
     """A model, on the bus or the QSPI, with `restore` but no `save`."""
 
-    def transfer(self, transfer):
+    def transfer(self, transfer: mc683xx.QspiTransfer) -> int:
         return 0
 
-    def restore(self, snapshot):
+    def restore(self, snapshot: bytes) -> None:
         pass
 
 
-def test_a_peripheral_with_save_or_restore_alone_cannot_save():
+def test_a_peripheral_with_save_or_restore_alone_cannot_save() -> None:
     for half in (SaveOnly(), RestoreOnly()):
         chip, _, _ = counting(Fixed(), half)
         chip.run_for(3000)
@@ -1232,9 +1275,9 @@ def test_a_peripheral_with_save_or_restore_alone_cannot_save():
             chip.restore(saving.save())
 
 
-def test_a_keyboard_interrupt_in_a_restore_is_raised_and_changes_nothing():
+def test_a_keyboard_interrupt_in_a_restore_is_raised_and_changes_nothing() -> None:
     class Interrupted(Fixed):
-        def restore(self, snapshot):
+        def restore(self, snapshot: bytes) -> None:
             raise KeyboardInterrupt
 
     chip, _, _ = counting(Fixed(), Interrupted())
@@ -1247,17 +1290,17 @@ def test_a_keyboard_interrupt_in_a_restore_is_raised_and_changes_nothing():
     assert chip.save() == before
 
 
-def test_an_exception_a_peripheral_save_raises_is_raised():
+def test_an_exception_a_peripheral_save_raises_is_raised() -> None:
     class Raising(Fixed):
-        def save(self):
-            return 1 // 0
+        def save(self) -> bytes:
+            raise ZeroDivisionError
 
     chip, _, _ = counting(Raising())
     with pytest.raises(ZeroDivisionError):
         chip.save()
 
 
-def test_a_restore_into_another_count_of_peripherals_is_refused_and_changes_nothing():
+def test_a_restore_into_another_count_of_peripherals_is_refused_and_changes_nothing() -> None:
     chip, _, _ = counting()
     chip.run_for(3000)
     snapshot = chip.save()
@@ -1269,17 +1312,17 @@ def test_a_restore_into_another_count_of_peripherals_is_refused_and_changes_noth
     assert other.save() == before
 
 
-def test_a_peripheral_that_refuses_its_snapshot_leaves_the_chip_as_it_was():
+def test_a_peripheral_that_refuses_its_snapshot_leaves_the_chip_as_it_was() -> None:
     class Built:
         """A model that takes only a snapshot of its own build."""
 
-        def __init__(self, build):
+        def __init__(self, build: bytes) -> None:
             self.build = build
 
-        def save(self):
+        def save(self) -> bytes:
             return self.build
 
-        def restore(self, snapshot):
+        def restore(self, snapshot: bytes) -> None:
             if snapshot != self.build:
                 raise ValueError("another build's snapshot")
 
@@ -1290,34 +1333,36 @@ def test_a_peripheral_that_refuses_its_snapshot_leaves_the_chip_as_it_was():
     chip.run_for(3000)
     model.build = b"b"
     before = chip.save()
-    value = chip.peripheral(register).value
+    peripheral = chip.peripheral(register)
+    assert isinstance(peripheral, Register)
+    value = peripheral.value
     with pytest.raises(ValueError, match="another build's snapshot"):
         chip.restore(snapshot)
     assert chip.save() == before
-    assert chip.peripheral(register).value == value
+    assert peripheral.value == value
 
 
 class Tally:
     """A QSPI peripheral that answers each transfer with a count of
     them, which it saves."""
 
-    def __init__(self, count=0):
+    def __init__(self, count: int = 0) -> None:
         self.count = count
 
-    def transfer(self, transfer):
+    def transfer(self, transfer: mc683xx.QspiTransfer) -> int:
         self.count += 1
         return self.count & 0xFF
 
-    def save(self):
+    def save(self) -> bytes:
         return struct.pack(">H", self.count)
 
-    def restore(self, snapshot):
+    def restore(self, snapshot: bytes) -> None:
         if len(snapshot) != 2:
             raise ValueError("not a Tally snapshot")
         (self.count,) = struct.unpack(">H", snapshot)
 
 
-def test_a_snapshot_holds_the_qspi_peripheral():
+def test_a_snapshot_holds_the_qspi_peripheral() -> None:
     tally = Tally(3)
     chip, _, _ = counting(qspi=tally)
     chip.run_for(3000)
@@ -1333,7 +1378,7 @@ def test_a_snapshot_holds_the_qspi_peripheral():
     assert other.save() == snapshot
 
 
-def test_a_qspi_peripheral_without_save_fails_the_save_naming_it():
+def test_a_qspi_peripheral_without_save_fails_the_save_naming_it() -> None:
     chip, _, _ = counting(qspi=Peripheral(0))
     with pytest.raises(
         mc683xx.StateError, match="^the QSPI peripheral: a Python peripheral cannot save its state$"
@@ -1344,7 +1389,7 @@ def test_a_qspi_peripheral_without_save_fails_the_save_naming_it():
         chip.restore(saving.save())
 
 
-def test_a_snapshot_with_another_qspi_attachment_is_refused():
+def test_a_snapshot_with_another_qspi_attachment_is_refused() -> None:
     with_qspi, _, _ = counting(qspi=Tally())
     chip, _, _ = counting()
     before = chip.save()
@@ -1353,11 +1398,11 @@ def test_a_snapshot_with_another_qspi_attachment_is_refused():
     assert chip.save() == before
 
 
-def test_a_qspi_peripheral_that_refuses_its_snapshot_leaves_the_chip_as_it_was():
+def test_a_qspi_peripheral_that_refuses_its_snapshot_leaves_the_chip_as_it_was() -> None:
     class Refusing(Tally):
         """Takes back only its own snapshot."""
 
-        def restore(self, snapshot):
+        def restore(self, snapshot: bytes) -> None:
             if snapshot != self.save():
                 raise ValueError("refused")
 
@@ -1369,15 +1414,17 @@ def test_a_qspi_peripheral_that_refuses_its_snapshot_leaves_the_chip_as_it_was()
     chip, _, register = counting(qspi=refusing)
     chip.run_for(1234)
     before = chip.save()
-    value = chip.peripheral(register).value
+    peripheral = chip.peripheral(register)
+    assert isinstance(peripheral, Register)
+    value = peripheral.value
     with pytest.raises(ValueError, match="refused"):
         chip.restore(snapshot)
     assert chip.save() == before
-    assert chip.peripheral(register).value == value
+    assert peripheral.value == value
     assert refusing.count == 7
 
 
-def test_a_snapshot_of_another_format_is_refused():
+def test_a_snapshot_of_another_format_is_refused() -> None:
     chip, _, _ = counting()
     snapshot = bytearray(chip.save())
     with pytest.raises(mc683xx.StateError):
@@ -1387,7 +1434,9 @@ def test_a_snapshot_of_another_format_is_refused():
         chip.restore(bytes(snapshot))
 
 
-def mapped(peripheral):
+def mapped(
+    peripheral: mc683xx.MappedPeripheral,
+) -> tuple[mc683xx.Mc68331, mc683xx.MemoryId, mc683xx.PeripheralId]:
     """The board with RAM and the peripheral mapped by the host's own
     cycles, not the firmware's."""
     builder, ram, number = board([0x60FE], peripheral)
@@ -1397,7 +1446,7 @@ def mapped(peripheral):
     return chip, ram, number
 
 
-def test_the_host_reaches_memory_and_peripherals_through_the_decode():
+def test_the_host_reaches_memory_and_peripherals_through_the_decode() -> None:
     peripheral = Recorder(0xBEEF)
     chip, ram, _ = mapped(peripheral)
     now = chip.now
@@ -1422,29 +1471,29 @@ def test_the_host_reaches_memory_and_peripherals_through_the_decode():
 class Window:
     """A peripheral of bytes a debugger peeks and pokes with no cycle."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.held = bytearray(8)
         self.cycles = 0
 
-    def read(self, cycle):
+    def read(self, cycle: mc683xx.BusCycle) -> int:
         self.cycles += 1
         return 0
 
-    def write(self, cycle, value):
+    def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
         self.cycles += 1
 
-    def peek(self, cycle, length):
+    def peek(self, cycle: mc683xx.BusCycle, length: int) -> bytes | None:
         assert (cycle.size, cycle.select) == (1, "CS1")
         at = cycle.address % 8
         return bytes(self.held[at : at + length])
 
-    def poke(self, cycle, data):
+    def poke(self, cycle: mc683xx.BusCycle, data: bytes) -> bool:
         at = cycle.address % 8
         self.held[at : at + len(data)] = data
         return True
 
 
-def test_a_peek_and_a_poke_reach_a_peripheral_with_no_cycle():
+def test_a_peek_and_a_poke_reach_a_peripheral_with_no_cycle() -> None:
     window = Window()
     chip, _, _ = mapped(window)
     chip.poke(PERIPHERAL_BASE, 2, 0x1234)
@@ -1462,7 +1511,7 @@ def test_a_peek_and_a_poke_reach_a_peripheral_with_no_cycle():
         declining.poke(PERIPHERAL_BASE, 1, 0)
 
 
-def test_host_cycle_mistakes():
+def test_host_cycle_mistakes() -> None:
     chip, _, _ = mapped(Faulting())
     with pytest.raises(mc683xx.BusError, match="bus error at 0x"):
         chip.bus_read(PERIPHERAL_BASE, 2)
@@ -1475,15 +1524,15 @@ def test_host_cycle_mistakes():
         with pytest.raises(ValueError):
             mistake()
     with pytest.raises(TypeError):
-        chip.peek(RAM_BASE, 2, 5)
+        chip.peek(RAM_BASE, 2, 5)  # type: ignore[arg-type]
 
 
-def test_a_peripheral_exception_in_a_peek_or_poke_is_raised_at_once():
+def test_a_peripheral_exception_in_a_peek_or_poke_is_raised_at_once() -> None:
     class Raising(Recorder):
-        def peek(self, cycle, length):
-            return 1 // 0
+        def peek(self, cycle: mc683xx.BusCycle, length: int) -> bytes | None:
+            raise ZeroDivisionError
 
-        def poke(self, cycle, data):
+        def poke(self, cycle: mc683xx.BusCycle, data: bytes) -> bool:
             raise KeyError("no poke")
 
     chip, _, _ = mapped(Raising())
@@ -1499,14 +1548,14 @@ def test_a_peripheral_exception_in_a_peek_or_poke_is_raised_at_once():
     assert chip.run_for(100).stop == mc683xx.Stop.Budget()
 
 
-def test_a_peripheral_exception_is_raised_by_the_host_cycle():
+def test_a_peripheral_exception_is_raised_by_the_host_cycle() -> None:
     chip, _, _ = mapped(Broken())
     with pytest.raises(ZeroDivisionError):
         chip.bus_read(PERIPHERAL_BASE, 2)
     assert chip.run_for(100).stop == mc683xx.Stop.Budget()
 
 
-def test_runs_until_rising_targets_are_one_long_run():
+def test_runs_until_rising_targets_are_one_long_run() -> None:
     long, _, _ = mapped(Recorder())
     long.run_until(20_000)
     short, _, _ = mapped(Recorder())
@@ -1568,7 +1617,7 @@ CSOR_EXTERNAL = 0x7BF0
 DSACK_BASE = 0x600000
 
 
-def test_a_peripheral_s_unassigned_dsack_is_an_event():
+def test_a_peripheral_s_unassigned_dsack_is_an_event() -> None:
     builder = booting([])
     number = builder.peripheral(Recorder(0x1234), ["CS2"])
     builder.set_dsack(number, mc683xx.Dsack.BOTH)
@@ -1592,18 +1641,18 @@ def test_a_peripheral_s_unassigned_dsack_is_an_event():
 class Reset:
     """A QSPI peripheral that records its resets."""
 
-    def __init__(self):
-        self.resets = []
+    def __init__(self) -> None:
+        self.resets: list[int] = []
 
-    def transfer(self, transfer):
+    def transfer(self, transfer: mc683xx.QspiTransfer) -> int:
         return 0
 
-    def reset(self, now):
+    def reset(self, now: int) -> None:
         self.resets.append(now)
 
 
-def test_the_qspi_reset_scope_limits_the_qspi_peripheral_s_resets():
-    def resets(scope):
+def test_the_qspi_reset_scope_limits_the_qspi_peripheral_s_resets() -> None:
+    def resets(scope: list[mc683xx.ResetCause] | None) -> int:
         builder = booting([])
         peripheral = Reset()
         builder.set_qspi(peripheral)
@@ -1618,7 +1667,7 @@ def test_the_qspi_reset_scope_limits_the_qspi_peripheral_s_resets():
     assert resets([]) == 0
 
 
-def test_a_reset_for_a_cause_sets_rsr_to_it():
+def test_a_reset_for_a_cause_sets_rsr_to_it() -> None:
     # RSR, $YFFA07 (MC68331UM D.3.4): one bit per cause
     rsr = 0xFFFA07
     for cause, bit in [
@@ -1632,23 +1681,24 @@ def test_a_reset_for_a_cause_sets_rsr_to_it():
         chip.take_events()
         chip.reset_for(cause)
         assert chip.peek(rsr, 1) == bit
-        assert [event.cause for event in chip.take_events()] == [cause]
+        [event] = chip.take_events()
+        assert isinstance(event, mc683xx.Event.Reset) and event.cause == cause
 
 
 class Stopping(Alarm):
     """At `at`, asks the run through `request` (a stop or a sync)."""
 
-    def __init__(self, at, request):
+    def __init__(self, at: int, request: mc683xx.StopRequest | mc683xx.SyncRequest) -> None:
         super().__init__(at)
         self.request = request
 
-    def advance(self, now):
+    def advance(self, now: int) -> None:
         super().advance(now)
         if now >= self.at:
             self.request.request()
 
 
-def test_a_peripheral_s_stop_and_sync_requests_end_the_run():
+def test_a_peripheral_s_stop_and_sync_requests_end_the_run() -> None:
     builder = booting([])
     builder.unwired_peripheral(Stopping(1000, builder.stop_request()))
     chip = builder.build()
@@ -1668,14 +1718,17 @@ class Switch:
     """Diverts `memory` to `peripheral` while written nonzero: a flash's
     command logic."""
 
-    def __init__(self, diversion):
+    def __init__(
+        self, diversion: mc683xx.Diversion, memory: mc683xx.MemoryId, peripheral: mc683xx.PeripheralId
+    ) -> None:
         self.diversion = diversion
-        self.memory = self.peripheral = 0
+        self.memory = memory
+        self.peripheral = peripheral
 
-    def read(self, cycle):
+    def read(self, cycle: mc683xx.BusCycle) -> int:
         return 0
 
-    def write(self, cycle, value):
+    def write(self, cycle: mc683xx.BusCycle, value: int) -> None:
         if value:
             self.diversion.divert(self.memory, self.peripheral)
         else:
@@ -1686,7 +1739,7 @@ class Switch:
 DIVERTED_BASE, SWITCH_BASE = 0x200000, 0x300000
 
 
-def test_a_peripheral_diverts_a_memory_to_another_and_back():
+def test_a_peripheral_diverts_a_memory_to_another_and_back() -> None:
     program = (
         store_word(CSBAR1, csbar(DIVERTED_BASE))
         + store_word(CSOR1, CSOR_FAST)
@@ -1700,9 +1753,8 @@ def test_a_peripheral_diverts_a_memory_to_another_and_back():
     )
     builder = booting(program)
     memory = builder.memory(bytes([0x11]) * 2048, ["CS1"], writable=False)
-    switch = Switch(builder.diversion())
+    switch = Switch(builder.diversion(), memory, builder.unwired_peripheral(Recorder(0xBEEF)))
     builder.peripheral(switch, ["CS2"])
-    switch.memory, switch.peripheral = memory, builder.unwired_peripheral(Recorder(0xBEEF))
     chip = builder.build()
     chip.run_for(2000)
     assert [chip.read_register(f"D{n}") & 0xFFFF for n in range(3)] == [0x1111, 0xBEEF, 0x1111]
@@ -1726,27 +1778,27 @@ def test_a_host_with_no_board_takes_port_qs_changes() -> None:
 class Narrow(Recorder):
     """A Recorder whose DSACK is 8 bits at even words, 16 at odd ones."""
 
-    def read(self, cycle):
+    def read(self, cycle: mc683xx.BusCycle) -> int:
         super().read(cycle)
         return self.value & (0xFF if cycle.size == 1 else 0xFFFF)
 
-    def dsack_port(self, cycle):
+    def dsack_port(self, cycle: mc683xx.BusCycle) -> int | None:
         return 8 if cycle.address & 2 == 0 else 16
 
 
 class Directions(Recorder):
     """A Recorder that notes each cycle's direction as its DSACK is asked."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
-        self.asked = []
+        self.asked: list[bool] = []
 
-    def wait_states(self, cycle):
+    def wait_states(self, cycle: mc683xx.BusCycle) -> int | None:
         self.asked.append(cycle.write)
         return 0
 
 
-def test_a_peripheral_sees_the_direction_before_its_dsack():
+def test_a_peripheral_sees_the_direction_before_its_dsack() -> None:
     window = 0x800000
     builder = mc683xx.Builder()
     builder.memory(rom([0x60FE]), ["CSBOOT"], writable=False)
@@ -1761,11 +1813,11 @@ def test_a_peripheral_sees_the_direction_before_its_dsack():
 class Slow(Recorder):
     """A Recorder that waits more wait states than a byte holds."""
 
-    def wait_states(self, cycle):
+    def wait_states(self, cycle: mc683xx.BusCycle) -> int | None:
         return 300
 
 
-def test_a_peripheral_waits_more_than_255_wait_states():
+def test_a_peripheral_waits_more_than_255_wait_states() -> None:
     window = 0x800000
     builder = mc683xx.Builder()
     builder.memory(rom([0x60FE]), ["CSBOOT"], writable=False)
@@ -1774,7 +1826,7 @@ def test_a_peripheral_waits_more_than_255_wait_states():
     assert chip.bus_read(window, 2) == 0x1234
 
 
-def test_a_bus_peripheral_decodes_its_own_window():
+def test_a_bus_peripheral_decodes_its_own_window() -> None:
     window = 0x800000
     builder = mc683xx.Builder()
     builder.memory(rom([0x60FE]), ["CSBOOT"], writable=False)
@@ -1797,7 +1849,7 @@ def test_a_bus_peripheral_decodes_its_own_window():
     ], "no select; DSACK0 splits the even word"
 
 
-def test_a_fault_stop_ends_the_chip_s_run_with_the_instruction_undone():
+def test_a_fault_stop_ends_the_chip_s_run_with_the_instruction_undone() -> None:
     # MOVE.W $401,D0: an odd address (CPU32RM 6.2.3)
     chip = booting(load_word(START + 1, 0)).build()
     assert not chip.stops_on_fault
@@ -1848,9 +1900,9 @@ def test_port_changes_written_in_one_instruction_come_in_port_order() -> None:
     assert keys == sorted(keys)
 
 
-def test_a_chip_hook_result_not_a_bool_or_none_raises_type_error():
+def test_a_chip_hook_result_not_a_bool_or_none_raises_type_error() -> None:
     builder, _, _ = board(ram_round_trip(), Recorder())
     chip = builder.build()
-    chip.add_code_hook(lambda instruction: 1)
+    chip.add_code_hook(lambda instruction: 1)  # type: ignore[arg-type,return-value]
     with pytest.raises(TypeError, match="True, False or None"):
         chip.run_for(4000)

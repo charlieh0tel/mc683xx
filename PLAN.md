@@ -1038,8 +1038,9 @@ chip beside `Mc68331`.
   the built module by mypy's `stubtest` in `make python`, so a binding
   without its stub (or a stub without its binding) fails it.  The
   duck-typed peripheral and QSPI peripheral parameters are private
-  protocols there.  `docs/python.md`'s examples run as a pytest and
-  pass `mypy --strict` against the stubs.
+  protocols there.  `docs/python.md`'s examples run as a pytest; they,
+  the tests, the benches, the package and the scripts' Python pass
+  `mypy --strict` against the stubs (`make python`).
 - **Bare CPU:** `Machine(address_bits=32)`, `mc683xx_cpu32::flat::Machine` bound
   (see Bare CPU; docs/python.md, Bare CPU, with the Unicorn mapping):
   `map`, `unmap`, `protect` (`start, length`), `peek_bytes`, `poke_bytes`,

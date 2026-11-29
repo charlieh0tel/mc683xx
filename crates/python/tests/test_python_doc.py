@@ -11,23 +11,23 @@ import doc_examples
 import mc683xx
 
 
-def test_the_version_is_the_package_s():
+def test_the_version_is_the_package_s() -> None:
     assert mc683xx.__version__ == metadata.version("mc683xx")
     assert "__version__" not in mc683xx.__all__
 
 
-def test_the_guide_has_examples():
+def test_the_guide_has_examples() -> None:
     assert len(doc_examples.blocks()) > 5
 
 
-def test_the_guide_runs():
+def test_the_guide_runs() -> None:
     # One compiled module, so a failure's traceback names the guide's
     # own line.
     code = compile(doc_examples.module(), str(doc_examples.GUIDE), "exec")
     exec(code, {"__name__": "python_guide"})
 
 
-def test_the_protocols_docstrings_are_the_stubs():
+def test_the_protocols_docstrings_are_the_stubs() -> None:
     # The package's protocols are Python's alone, written twice: in the
     # package for help() and in the stubs for type checkers.
     stubs = ast.parse(Path(mc683xx.__file__).with_suffix(".pyi").read_text())

@@ -106,8 +106,9 @@ oracle: musashi
 # and tested with pytest in the ignored .venv, which the first run
 # creates (it needs the network then, and again when the tools'
 # pins change).  The type stubs are checked against the module with
-# mypy's stubtest, and docs/python.md's examples with mypy.  Not part
-# of `ci`, which needs no Python.
+# mypy's stubtest; docs/python.md's examples, the tests, the benches,
+# the package and the scripts' Python with mypy --strict (AGENTS.md).
+# Not part of `ci`, which needs no Python.
 VENV := $(CURDIR)/.venv
 PYTHON_CRATE := crates/python
 PYTHON_TOOLS := maturin==1.15.0 pytest==9.1.1 mypy==2.4.0
@@ -130,7 +131,8 @@ python: $(PYTHON_TOOLS_STAMP)
 		--allowlist $(PYTHON_CRATE)/stubtest-allowlist.txt
 	$(VENV)/bin/python $(PYTHON_CRATE)/tests/doc_examples.py > $(VENV)/python_guide.py
 	$(VENV)/bin/mypy --strict $(VENV)/python_guide.py
-	$(VENV)/bin/mypy $(PYTHON_CRATE)/tests
+	$(VENV)/bin/mypy --strict $(PYTHON_CRATE)/tests $(PYTHON_CRATE)/benches \
+		$(PYTHON_CRATE)/python/mc683xx scripts/placement_bench.py scripts/placement_probe.py
 
 # The smartclock firmware corpus (PLAN.md, Verification): HP's images,
 # never committed, read from SMARTCLOCK_FIRMWARE, smartclock's
