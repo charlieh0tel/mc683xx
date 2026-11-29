@@ -126,21 +126,38 @@ impl FromStr for FunctionCode {
         Self::ALL
             .into_iter()
             .find(|candidate| candidate.name().eq_ignore_ascii_case(text))
-            .or_else(|| {
-                parse_integer::<u8>(text)
-                    .ok()
-                    .and_then(|code| Self::try_from(code).ok())
-            })
-            .ok_or(ParseFunctionCodeError {})
+            .map_or_else(
+                || match parse_integer::<u8>(text) {
+                    Ok(code) => Self::try_from(code).map_err(|number| ParseFunctionCodeError {
+                        number: Some(number),
+                    }),
+                    Err(_) => Err(ParseFunctionCodeError { number: None }),
+                },
+                Ok,
+            )
     }
 }
 
 /// Text that names no function code; without the text, as
-/// [`ParseRegisterError`](crate::register::ParseRegisterError).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("not a function code")]
+/// [`ParseRegisterError`](crate::register::ParseRegisterError).  A
+/// number past FC\[2:0\] says so, as [`NoFunctionCode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct ParseFunctionCodeError {}
+pub struct ParseFunctionCodeError {
+    /// The number the text gave, if it gave one past FC\[2:0\].
+    number: Option<NoFunctionCode>,
+}
+
+impl fmt::Display for ParseFunctionCodeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.number {
+            Some(number) => number.fmt(formatter),
+            None => formatter.write_str("not a function code"),
+        }
+    }
+}
+
+impl core::error::Error for ParseFunctionCodeError {}
 
 impl TryFrom<u8> for FunctionCode {
     type Error = NoFunctionCode;
@@ -234,8 +251,25 @@ mod tests {
         }
         assert_eq!("User-Program".parse(), Ok(FunctionCode::UserProgram));
         assert_eq!("0x6".parse(), Ok(FunctionCode::SupervisorProgram));
+        assert_eq!(
+            "8".parse::<FunctionCode>().unwrap_err().to_string(),
+            "no function code 8: FC[2:0] is 0 to 7"
+        );
+        assert_eq!(
+            "0x10".parse::<FunctionCode>(),
+            Err(ParseFunctionCodeError {
+                number: Some(NoFunctionCode(16))
+            })
+        );
+        assert_eq!(
+            "supervisor"
+                .parse::<FunctionCode>()
+                .unwrap_err()
+                .to_string(),
+            "not a function code"
+        );
         for text in [
-            "8",
+            "256",
             "05",
             "$5",
             "-1",
@@ -246,7 +280,7 @@ mod tests {
         ] {
             assert_eq!(
                 text.parse::<FunctionCode>(),
-                Err(ParseFunctionCodeError {}),
+                Err(ParseFunctionCodeError { number: None }),
                 "{text}"
             );
         }
