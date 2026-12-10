@@ -34,7 +34,7 @@ thiserror = "2.0.21"
 # Pseudo-terminals (`--bind NAME=pty`) are Unix's; elsewhere that
 # binding is refused and the rest of the runner works.
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31.3", features = ["term", "fs"] }
+nix = { version = "0.32.0", features = ["term", "fs"] }
 
 [dev-dependencies]
 mc683xx-examples = { path = "../../examples" }
