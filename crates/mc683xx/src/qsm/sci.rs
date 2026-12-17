@@ -451,19 +451,25 @@ impl Sci {
                 self.store(frame, data);
             }
         }
-        self.idle_at = self.bit_time().map(|bit| {
-            let ones = if self.sccr1 & SCCR1_ILT != 0 {
-                0
-            } else {
-                // the stop bit and the data's trailing ones count
-                // toward the idle line (QSMRM 5.2.2, ILT)
-                let shifted = u32::from(data) << (u32::BITS - self.data_bits());
-                1 + shifted.leading_ones()
-            };
-            now + Cycles::from_clocks(
-                bit * u64::from(self.frame_bits() - ones.min(self.frame_bits())),
-            )
-        });
+        let ones = if self.sccr1 & SCCR1_ILT != 0 {
+            0
+        } else {
+            // the stop bit and the data's trailing ones count toward
+            // the idle line (QSMRM 5.2.2, ILT)
+            let shifted = u32::from(data) << (u32::BITS - self.data_bits());
+            1 + shifted.leading_ones()
+        };
+        self.idle_after(ones, now);
+    }
+
+    /// RXD is high from `now`, after `ones` bit times that count toward
+    /// the idle line: IDLE comes once a frame's bits have been ones
+    /// (QSMRM 5.4.2.1).
+    fn idle_after(&mut self, ones: u32, now: Cycle) {
+        let bits = self.frame_bits();
+        self.idle_at = self
+            .bit_time()
+            .map(|bit| now + Cycles::from_clocks(bit * u64::from(bits - ones.min(bits))));
     }
 
     /// A received frame's `data` into RDR, or OR.
