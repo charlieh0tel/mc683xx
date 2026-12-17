@@ -63,8 +63,9 @@ Each takes 0.2 s or less in a release build.
 - Each image is the program's `m68k-rtems6-objcopy -O binary`, with
   nothing stripped.  It starts with the vector table.
 
-The build scripts, the board's BSP notes and rx's source are in the
-`rtems-gen68331` repository.
+The build scripts, the BSP notes and rx's source (`harness/rx/rx.c`)
+are in <https://github.com/charlieh0tel/rtems-gen68331>; its
+`example/README.md` has the steps to rebuild the images.
 
 SHA-256:
 
