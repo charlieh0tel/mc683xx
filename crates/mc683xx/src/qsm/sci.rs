@@ -63,7 +63,7 @@ pub(super) const SCSR_TDRE: u16 = 1 << 8;
 pub(super) const SCSR_TC: u16 = 1 << 7;
 /// SCSR RDRF: RDR holds a character.
 pub(super) const SCSR_RDRF: u16 = 1 << 6;
-/// SCSR RAF: the receiver is receiving a frame.
+/// SCSR RAF: the receiver is active, from a start bit to an idle line.
 pub(super) const SCSR_RAF: u16 = 1 << 5;
 /// SCSR IDLE: an idle line was detected.
 pub(super) const SCSR_IDLE: u16 = 1 << 4;
@@ -360,13 +360,28 @@ impl Sci {
     }
 
     /// SCCR1 written at `now`: TE from 0 to 1 queues a preamble (QSMRM
-    /// 5.3).
+    /// 5.3); RE from 1 to 0 initializes the receiver, which loses the
+    /// frame it was in (5.4.2); LOOPS puts the receiver on another line,
+    /// idle but for what starts on it.
     pub(super) fn write_sccr1(&mut self, value: u16, now: Cycle) {
         let value = value & SCCR1_WRITABLE;
         if value & SCCR1_TE != 0 && self.sccr1 & SCCR1_TE == 0 {
             self.preamble = true;
         }
+        if value & SCCR1_RE == 0 && self.sccr1 & SCCR1_RE != 0 {
+            self.status &= !SCSR_RAF;
+            if let Some(arriving) = &mut self.arriving {
+                arriving.seen = false;
+            }
+            if let Some(broken) = &mut self.broken {
+                broken.seen = false;
+            }
+        }
+        let switched = (value ^ self.sccr1) & SCCR1_LOOPS != 0;
         self.sccr1 = value;
+        if switched && self.status & SCSR_RAF != 0 {
+            self.idle_after(0, now);
+        }
         self.shift(now);
     }
 
@@ -406,17 +421,19 @@ impl Sci {
         };
         self.status &= !SCSR_TC;
         let end = now + frame_time;
-        if let Sending::Frame(frame) = sending
-            && self.sccr1 & SCCR1_LOOPS == 0
-        {
-            self.transmitted.push(Transmitted {
-                frame,
-                start: now,
-                end,
-                clocks_per_bit: Cycles::from_clocks(
-                    self.bit_time().expect("the baud rate generator runs"),
-                ),
-            });
+        if let Sending::Frame(frame) = sending {
+            if self.sccr1 & SCCR1_LOOPS == 0 {
+                self.transmitted.push(Transmitted {
+                    frame,
+                    start: now,
+                    end,
+                    clocks_per_bit: Cycles::from_clocks(
+                        self.bit_time().expect("the baud rate generator runs"),
+                    ),
+                });
+            } else {
+                self.start_bit(true);
+            }
         }
         self.shifting = Some((sending, end));
     }
@@ -495,14 +512,22 @@ impl Sci {
         });
     }
 
-    /// `arriving` is on RXD: the receiver is active if it is receiving
-    /// it.
+    /// `arriving` is on RXD, which the receiver is off in loop mode
+    /// (QSMRM 5.2.2, LOOPS).
     fn start(&mut self, arriving: Arriving) {
-        if arriving.seen && self.sccr1 & SCCR1_RE != 0 {
+        if self.sccr1 & SCCR1_LOOPS == 0 {
+            self.start_bit(arriving.seen);
+        }
+        self.arriving = Some(arriving);
+    }
+
+    /// The receiver's line is low: not idle, and the receiver is active
+    /// if it has `seen` a start bit (QSMRM 5.2.3, RAF).
+    fn start_bit(&mut self, seen: bool) {
+        self.idle_at = None;
+        if seen && self.sccr1 & SCCR1_RE != 0 {
             self.status |= SCSR_RAF;
         }
-        self.idle_at = None;
-        self.arriving = Some(arriving);
     }
 
     /// What was on RXD ends at `now`: a break held longer goes on, with
@@ -547,7 +572,6 @@ impl Sci {
     /// (5.4.2.2).  One that `continues` a break had no start bit, and is
     /// no character.
     fn received(&mut self, frame: Frame, continues: bool, now: Cycle) {
-        self.status &= !SCSR_RAF;
         let data = match frame {
             Frame::Data(data) => data & self.data_mask(),
             Frame::Break => 0,
@@ -600,10 +624,12 @@ impl Sci {
         }
     }
 
-    /// RXD has been idle a frame time at `now`: IDLE, or in idle-line
-    /// wakeup mode the receiver wakes (QSMRM 5.4.2.1, 5.4.2.2).
+    /// The receiver's line has been idle a frame time: the receiver is no
+    /// longer active (QSMRM 5.2.3, RAF), and IDLE, or in idle-line wakeup
+    /// mode the receiver wakes (5.4.2.1, 5.4.2.2).
     fn idle(&mut self) {
         self.idle_at = None;
+        self.status &= !SCSR_RAF;
         if self.sccr1 & SCCR1_RE == 0 {
             return;
         }

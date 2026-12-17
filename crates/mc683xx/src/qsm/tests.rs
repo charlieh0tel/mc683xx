@@ -364,7 +364,11 @@ fn a_character_arriving_sets_rdrf_a_frame_later() {
     qsm.advance(Cycle::from_clocks(10 + FRAME_55));
     let three = InterruptLevel::try_from(3).unwrap();
     assert_eq!(qsm.request().unwrap().level, three);
-    assert_eq!(read_word(&mut qsm, 0x0c, 10 + FRAME_55) & 0x0060, 0x0040);
+    assert_eq!(
+        read_word(&mut qsm, 0x0c, 10 + FRAME_55) & 0x0060,
+        0x0060,
+        "RAF until the line is idle"
+    );
     assert_eq!(read_word(&mut qsm, 0x0e, 10 + FRAME_55), u32::from(b'*'));
     assert_eq!(read_word(&mut qsm, 0x0c, 10 + FRAME_55) & 0x0040, 0);
     assert_eq!(qsm.request(), None);
@@ -593,6 +597,77 @@ fn a_break_goes_on_through_a_save_and_restore() {
         };
         assert_eq!(run(true), run(false), "saved at {at}");
     }
+}
+
+#[test]
+fn raf_stays_from_a_start_bit_to_an_idle_line() {
+    // short idle-line detect: 0x00's stop bit counts, so nine bits more;
+    // long: ten.  Asleep too (RWU), where IDLE does not set
+    let bit = 32 * 55;
+    for (sccr1, idle) in [(0x0004, 9 * bit), (0x1004, 10 * bit), (0x1106, 10 * bit)] {
+        let mut qsm = qsm_with_sccr1(sccr1);
+        assert_eq!(receiver_flags(&mut qsm, 0) & 0x0020, 0);
+        qsm.receive(Frame::Data(0), Cycle::ZERO);
+        // a gap shorter than an idle line does not end it
+        let second = FRAME_55 + 5 * bit;
+        for now in [0, FRAME_55, second] {
+            assert_eq!(receiver_flags(&mut qsm, now) & 0x0020, 0x0020, "{now}");
+        }
+        qsm.receive(Frame::Data(0), Cycle::from_clocks(second));
+        let end = second + FRAME_55 + idle;
+        assert_eq!(receiver_flags(&mut qsm, end - 1) & 0x0030, 0x0020);
+        assert_eq!(receiver_flags(&mut qsm, end) & 0x0020, 0, "{sccr1:#x}");
+    }
+}
+
+#[test]
+fn clearing_re_loses_the_frame_and_raf() {
+    let mut qsm = qsm_with_sccr1(0x0004);
+    qsm.receive(Frame::Data(0x41), Cycle::ZERO);
+    assert_eq!(receiver_flags(&mut qsm, 100), 0x0020);
+    write_word(&mut qsm, 0x0a, 0, 200);
+    assert_eq!(receiver_flags(&mut qsm, 200), 0);
+    // set again in the same frame: its start bit has gone
+    write_word(&mut qsm, 0x0a, 0x0004, 300);
+    assert_eq!(receiver_flags(&mut qsm, 3 * FRAME_55), 0);
+    qsm.receive(Frame::Data(0x42), Cycle::from_clocks(3 * FRAME_55));
+    assert_eq!(receiver_flags(&mut qsm, 4 * FRAME_55) & 0x0040, 0x0040);
+    assert_eq!(take_character(&mut qsm, 4 * FRAME_55), 0x42);
+}
+
+#[test]
+fn looped_characters_back_to_back_leave_no_idle_line() {
+    // LOOPS, TE, RE; 0xff's ones and stop bit are nine of an idle line's
+    // ten, then 0x00's start bit
+    let mut qsm = qsm_with_sccr1(0x400c);
+    read_word(&mut qsm, 0x0c, 0);
+    write_word(&mut qsm, 0x0e, 0xff, 0);
+    assert_eq!(receiver_flags(&mut qsm, FRAME_55 - 1), 0, "the preamble");
+    assert_eq!(receiver_flags(&mut qsm, FRAME_55), 0x0020);
+    write_word(&mut qsm, 0x0e, 0x00, FRAME_55);
+    for now in (2 * FRAME_55..3 * FRAME_55).step_by(55) {
+        assert_eq!(receiver_flags(&mut qsm, now), 0x0060, "at {now}");
+    }
+    take_character(&mut qsm, 3 * FRAME_55 - 1);
+    // and IDLE after the last, its stop bit counted
+    let idle = 3 * FRAME_55 + 9 * 32 * 55;
+    assert_eq!(receiver_flags(&mut qsm, idle - 1), 0x0060);
+    assert_eq!(receiver_flags(&mut qsm, idle), 0x0050);
+}
+
+#[test]
+fn loop_mode_takes_the_receiver_off_rxd() {
+    let mut qsm = qsm_with_sccr1(0x400c);
+    qsm.receive(Frame::Data(0x41), Cycle::ZERO);
+    assert_eq!(receiver_flags(&mut qsm, 100), 0, "RXD's frame");
+    assert_eq!(receiver_flags(&mut qsm, 3 * FRAME_55), 0);
+    // LOOPS set in a frame: the receiver's line is idle from then
+    let mut qsm = qsm_with_sccr1(0x0004);
+    qsm.receive(Frame::Data(0x41), Cycle::ZERO);
+    assert_eq!(receiver_flags(&mut qsm, 100), 0x0020);
+    write_word(&mut qsm, 0x0a, 0x4004, 200);
+    assert_eq!(receiver_flags(&mut qsm, 200 + FRAME_55 - 1), 0x0020);
+    assert_eq!(receiver_flags(&mut qsm, 200 + FRAME_55), 0);
 }
 
 fn qsm_with_sccr1(sccr1: u32) -> Qsm {
