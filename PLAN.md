@@ -3410,7 +3410,11 @@ then they stay our choices.
     set, as a break has no stop bit or ones to count.  A break is at
     least a frame time, as `Frame` is whole frames, and a data frame
     right after one is received whole, as the mark after the SCI's own
-    break is not sent.  With
+    break is not sent.  RAF is set from a start bit to the idle line
+    ILT chooses (5.2.3), and clears with RE, which initializes the
+    receiver (5.4.2).  In loop mode the receiver's line is the
+    shifter's alone: frames on RXD neither set RAF nor hold off IDLE.
+    With
     SCBR 0 the receiver cannot sample, so frames on RXD are lost.
   - QSPI master: with SPBR below 2 the queue waits with SPE set.  SPE
     from 0 starts at NEWQP (QSMRM 4.4.1.1).  The peripheral shifts at
