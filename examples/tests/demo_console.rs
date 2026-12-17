@@ -8,10 +8,10 @@
 //! so they move with instruction timing (and with the firmware): a
 //! timing change shows here as a golden diff, on purpose.  After a
 //! change that is meant, `UPDATE_GOLDEN=1 cargo test` rewrites the
-//! golden (the convention of the snapshot goldens, `snapshot-golden`).
+//! golden (`console`).
 
-use std::env;
-use std::fs;
+mod console;
+
 use std::path::Path;
 
 use mc683xx_board::Board;
@@ -38,10 +38,8 @@ const INPUT_AFTER: Time = Time::from_picos(Span::from_millis(10).picos());
 /// Board time the run ends at, past the last command's end (about
 /// 2.15 s).
 const END: Time = Time::from_secs(3);
-/// The variable that asks a run to write the golden.
-const UPDATE: &str = "UPDATE_GOLDEN";
-/// The golden, from the crate's directory.
-const GOLDEN: &str = "tests/golden/demo-console.golden";
+/// The golden's name.
+const GOLDEN: &str = "demo-console";
 
 /// The console's text from power-on to `END`, with `SCRIPT` typed.
 fn console() -> Vec<u8> {
@@ -79,24 +77,5 @@ fn console() -> Vec<u8> {
 
 #[test]
 fn the_demo_console_answers_every_command_as_its_golden() {
-    let text = String::from_utf8(console()).expect("ASCII");
-    assert_eq!(
-        text.matches('\n').count(),
-        text.matches("\r\n").count(),
-        "a line ends without a CR"
-    );
-    let text = text.replace("\r\n", "\n");
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(GOLDEN);
-    if env::var_os(UPDATE).is_some() {
-        fs::write(&path, &text).expect("writes the golden");
-        return;
-    }
-    let golden = fs::read_to_string(&path)
-        .unwrap_or_else(|_| panic!("no golden {}: run {UPDATE}=1 cargo test", path.display()));
-    assert!(
-        text == golden,
-        "the demo console differs from {}; if the change is meant, \
-         regenerate it with {UPDATE}=1 cargo test\n--- found ---\n{text}",
-        path.display()
-    );
+    console::check(GOLDEN, console());
 }
