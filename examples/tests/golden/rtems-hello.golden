@@ -1,0 +1,17 @@
+
+
+*** BEGIN OF TEST HELLO WORLD ***
+*** TEST VERSION: 6.0.0.33d244fb4153c5a0250ecbfc0605e4ddc073e035
+*** TEST STATE: EXPECTED_PASS
+*** TEST BUILD:
+*** TEST TOOLS: 13.3.0 20240521 (RTEMS 6, RSB 10b4e2fa2358c884a086840e5a14f8ffafbb29d2-modified, Newlib 1b3dcfd)
+Hello World
+
+*** END OF TEST HELLO WORLD ***
+
+
+[ RTEMS shutdown ]
+RTEMS version: 6.0.0.33d244fb4153c5a0250ecbfc0605e4ddc073e035
+RTEMS tools: 13.3.0 20240521 (RTEMS 6, RSB 10b4e2fa2358c884a086840e5a14f8ffafbb29d2-modified, Newlib 1b3dcfd)
+executing thread ID: 0x0a010001
+executing thread name: UI1 
