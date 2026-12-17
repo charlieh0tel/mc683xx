@@ -7,8 +7,9 @@ run as tests (`mc683xx-examples`, not published).
 | --- | --- |
 | `boards/` | Board files and their committed images |
 | `firmware/demo/` | The demo board's C firmware |
+| `firmware/rtems/` | The RTEMS board's prebuilt images' notices, licenses and input |
 | `src/` | `echo.bin`'s generator, in Rust |
-| `tests/` | The host guide's and README's examples, the committed images' checks, the demo's console golden |
+| `tests/` | The host guide's and README's examples, the committed images' checks, the demo's and RTEMS images' console goldens |
 | `web/` | The demo board in a web page, through the JavaScript bindings |
 
 ## Boards
@@ -60,6 +61,22 @@ source level; `tests/demo_console.rs` pins its console
 runs it as a browser host would (its image as bytes, paced from the
 host's clock, no file, clock or sleep), and the `demo/mandelbrot`
 benchmark runs its `m`.
+
+### rtems
+
+`boards/rtems.toml`: a ROM, RAM and the SCI on a console, for three
+prebuilt RTEMS 6.3 programs (`m68k/gen68331` BSP): `rtems-hello.bin`
+(the default), `rtems-ticker.bin` and `rtems-rx.bin`.  They are not
+under this project's license; [firmware/rtems](firmware/rtems/README.md)
+has their notices, how they were built and how to run each.  Each ends
+by halting the CPU, exit status 3.
+
+```text
+cargo run --release -p mc683xx-run -- examples/boards/rtems.toml \
+    --firmware examples/boards/rtems-ticker.bin --bind console=stdout
+```
+
+`tests/rtems.rs` runs each and pins its console.
 
 ## Web page
 

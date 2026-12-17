@@ -1,0 +1,51 @@
+# A minimal board for RTEMS's m68k/gen68331 BSP: a 512 Kbyte ROM on
+# CSBOOT (at 0x80000 once the BSP's start code moves it; the reset
+# vectors come from its copy at 0), a 512 Kbyte RAM at 0, its upper
+# byte on CS0 and lower on CS1, and the SCI on a console at 9600 baud.
+# The three images are prebuilt RTEMS 6.3 programs, not under this
+# project's license (examples/firmware/rtems/NOTICE); run one with
+#
+#   cargo run --release -p mc683xx-run -- examples/boards/rtems.toml \
+#       --firmware examples/boards/rtems-ticker.bin --bind console=stdio
+#
+# rtems-hello.bin is the default.  Each ends by halting the CPU: exit
+# status 3, reason=halted.  (docs/board-files.md has the keys.)
+
+version = 1
+
+[board]
+name = "rtems"
+title = "A minimal MC68331 board for RTEMS: ROM, RAM and the SCI"
+images = ["rtems-hello.bin", "rtems-ticker.bin", "rtems-rx.bin"]
+
+[chip]
+type = "mc68331"
+reference_hz = 32768
+
+[[memory]]
+name = "rom"
+image = "rtems-hello.bin"
+size = 0x80000
+fill = 0xff
+attach = [{ select = "CSBOOT", role = "read" }]
+
+[[memory]]
+name = "ram"
+size = 0x80000
+writable = true
+attach = [
+  { select = "CS0", lane = "upper" },
+  { select = "CS1", lane = "lower" },
+]
+
+[[net]]
+name = "console-out"
+type = "serial"
+from = "chip.TXD"
+to = ["external.console"]
+
+[[net]]
+name = "console-in"
+type = "serial"
+from = "external.console"
+to = ["chip.RXD"]
