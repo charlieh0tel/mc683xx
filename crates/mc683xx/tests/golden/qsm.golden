@@ -1,5 +1,5 @@
 # A snapshot golden (PLAN.md, State); generated, not edited.
 # A format change bumps its VERSION, then UPDATE_GOLDEN=1 cargo test.
-versions qsm=5
-length 148
-fnv1a64 98eb59a6b1a20dbb
+versions qsm=6
+length 149
+fnv1a64 d85a6a276e6250de

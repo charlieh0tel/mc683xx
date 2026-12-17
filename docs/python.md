@@ -678,7 +678,8 @@ The modules' registers are the firmware's; the host drives and reads
 pins.  Levels it sets take effect at the chip's time between runs;
 what the chip drives within a run comes back as timed changes.
 
-- SCI: `sci_receive(Frame.Data(bits))` or `Frame.Break()`, and
+- SCI: `sci_receive(Frame.Data(bits))` or `Frame.Break()`,
+  `sci_receive_break(low)`, a break `low` clocks long, and
   `take_sci_transmitted() -> [(start, Frame)]`, each frame at its
   start bit.  A frame is the data bits
   as on the line, LSB first, parity included (`frame.data`).

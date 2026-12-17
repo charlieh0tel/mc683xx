@@ -1953,6 +1953,12 @@ chip_methods! {
         Ok(())
     }
 
+    /// The host holds RXD low for `low` clocks, at least a frame time,
+    /// now, after the frames it sent before: one break (QSMRM 5.4.1).
+    fn sci_receive_break(&mut self, low: u64) {
+        self.chip.sci_receive_break(Cycles::from_clocks(low));
+    }
+
     /// The frames the SCI sent on TXD since the last call, each with
     /// the time its start bit began.
     fn take_sci_transmitted(&mut self) -> Vec<(u64, Frame)> {

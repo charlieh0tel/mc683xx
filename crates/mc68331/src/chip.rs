@@ -1134,10 +1134,37 @@ impl Mc68331 {
 
     /// The host sends `frame` on RXD now: its start bit begins now, or
     /// as the frames it sent before end; each takes a frame time at
-    /// SCCR0's baud (QSMRM 5).
+    /// SCCR0's baud (QSMRM 5).  Breaks back to back are one break, as
+    /// [`sci_receive_break`](Self::sci_receive_break) says.
     pub fn sci_receive(&mut self, frame: Frame) {
         let now = self.now;
         self.board.module_mut::<Qsm>(QSM).receive(frame, now);
+    }
+
+    /// The host holds RXD low for `low`, at least a frame time, from now
+    /// or as the frames it sent before end: a break.  The SCI receives
+    /// one character of zero with FE, a frame time after the start, and
+    /// nothing more until RXD goes high; IDLE comes a frame's bit times
+    /// after that (QSMRM 5.4.1, 5.4.2.1).  A break that follows another
+    /// before RXD has been high long enough for a start bit (three
+    /// sixteenths of a bit time) continues it, so a host that does not
+    /// know a break's length sends short ones, each before the last
+    /// ends, until it is over.
+    pub fn sci_receive_break(&mut self, low: Cycles) {
+        self.sci_receive_break_from(self.now, low);
+    }
+
+    /// As [`sci_receive_break`](Self::sci_receive_break), of a break
+    /// that began at `at`, not after now: whether it continues the last
+    /// is by then, not by the instruction boundary it is taken at.
+    ///
+    /// Not part of the semver API: plumbing the board runs the chip with.
+    #[doc(hidden)]
+    pub fn sci_receive_break_from(&mut self, at: Cycle, low: Cycles) {
+        let now = self.now;
+        self.board
+            .module_mut::<Qsm>(QSM)
+            .receive_break(low, at.min(now), now);
     }
 
     /// The frames the SCI sent on TXD since the last call, each as its

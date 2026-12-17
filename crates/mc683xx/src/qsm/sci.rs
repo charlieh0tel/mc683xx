@@ -83,6 +83,12 @@ const RECEIVE_FLAGS: u16 = SCSR_RDRF | SCSR_IDLE | SCSR_OR | SCSR_NF | SCSR_FE |
 /// The transmitter's flags, which a write of SCDR clears once armed.
 const TRANSMIT_FLAGS: u16 = SCSR_TDRE | SCSR_TC;
 
+/// RT samples in a bit time (QSMRM 5.4.1).
+const SAMPLES_PER_BIT: u64 = 16;
+/// RT samples of one before a start bit (QSMRM 5.4.1, step E;
+/// MC68331UM 6.4.3.1).
+const START_SAMPLES: u64 = 3;
+
 /// Bits in a frame besides the data: a start bit and a stop bit
 /// (QSMRM 5.3).
 const FRAMING_BITS: u32 = 2;
@@ -100,7 +106,9 @@ pub enum Frame {
     /// nine with M; the parity bit with PE), right-aligned, and a stop
     /// bit.
     Data(u16),
-    /// A frame of zeros, stop bit included (QSMRM 5.2.2, SBK).
+    /// A frame of zeros, stop bit included (QSMRM 5.2.2, SBK).  The
+    /// receiver takes breaks back to back as one: a character of zero
+    /// for the first.
     Break,
 }
 
@@ -140,15 +148,40 @@ enum Sending {
     Preamble,
 }
 
+/// A frame the host sent, waiting for RXD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Waiting {
+    /// The frame.
+    frame: Frame,
+    /// How long a break holds RXD low, if longer than a frame time;
+    /// zero for a data frame.
+    low: Cycles,
+}
+
 /// A frame on RXD, being received.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Arriving {
     /// The frame.
     frame: Frame,
-    /// When its stop bit ends.
+    /// When its stop bit ends; for the rest of a break, when RXD goes
+    /// high.
     end: Cycle,
+    /// How much longer than that a break holds RXD low.
+    held: Cycles,
+    /// Whether it is the rest of a break already received: no start bit,
+    /// so no character.
+    continues: bool,
     /// Whether the receiver was enabled at its start bit: one enabled
     /// later never found it.
+    seen: bool,
+}
+
+/// The last thing on the receiver's line, if a break.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Broken {
+    /// When the line went high.
+    end: Cycle,
+    /// As [`Arriving::seen`], of the break's start bit.
     seen: bool,
 }
 
@@ -172,9 +205,11 @@ pub(super) struct Sci {
     /// A preamble queued by TE going from 0 to 1.
     preamble: bool,
     /// Frames the host sent, waiting for RXD.
-    line: VecDeque<Frame>,
+    line: VecDeque<Waiting>,
     /// The frame on RXD.
     arriving: Option<Arriving>,
+    /// The break that ended last, if no data frame came after it.
+    broken: Option<Broken>,
     /// When RXD will have been idle long enough for IDLE (QSMRM
     /// 5.4.2.1).
     idle_at: Option<Cycle>,
@@ -199,6 +234,7 @@ impl Sci {
             preamble: false,
             line: VecDeque::new(),
             arriving: None,
+            broken: None,
             idle_at: None,
             idle_armed: false,
             transmitted: Vec::new(),
@@ -403,46 +439,120 @@ impl Sci {
     /// The host sends `frame` on RXD at `now`: it follows the frames
     /// already sent, back to back, at the SCI's baud.
     pub(super) fn receive(&mut self, frame: Frame, now: Cycle) {
-        self.line.push_back(frame);
+        let low = Cycles::ZERO;
+        self.queue(Waiting { frame, low }, now, now);
+    }
+
+    /// The host holds RXD low for `low`, at least a frame time, from
+    /// `at`, taken at `now`, or from the end of the frames already sent.
+    pub(super) fn receive_break(&mut self, low: Cycles, at: Cycle, now: Cycle) {
+        let frame = Frame::Break;
+        self.queue(Waiting { frame, low }, at, now);
+    }
+
+    /// `waiting`, which the host started at `at`, goes on RXD at `now`,
+    /// or after what is on it.
+    fn queue(&mut self, waiting: Waiting, at: Cycle, now: Cycle) {
+        self.line.push_back(waiting);
         if self.arriving.is_none() {
-            self.arrive(now);
+            self.arrive(at, now);
         }
     }
 
-    /// The next frame on the line starts on RXD at `now`.  With the
+    /// Whether a break that starts at `start` is the last one going on.
+    /// A start bit is a one-to-zero transition after three RT samples of
+    /// one, an RT a sixteenth of a bit time (QSMRM 5.4.1, steps B to E;
+    /// MC68331UM 6.4.3.1), so a shorter time high between two breaks is
+    /// not seen.
+    fn continued(&self, start: Cycle) -> Option<Broken> {
+        let high = self.bit_time()? * START_SAMPLES / SAMPLES_PER_BIT;
+        self.broken
+            .filter(|broken| start < broken.end + Cycles::from_clocks(high))
+    }
+
+    /// The next frame on the line starts on RXD at `now`, its sender's
+    /// start bit at `at`, which a break goes on from.  With the
     /// baud rate generator stopped the receiver cannot sample: the line's
     /// frames pass unseen.
-    fn arrive(&mut self, now: Cycle) {
+    fn arrive(&mut self, at: Cycle, now: Cycle) {
         let Some(frame_time) = self.frame_time() else {
             self.line.clear();
             return;
         };
-        let Some(frame) = self.line.pop_front() else {
+        let Some(Waiting { frame, low }) = self.line.pop_front() else {
             return;
         };
-        let seen = self.sccr1 & SCCR1_RE != 0;
-        if seen {
+        let continued = match frame {
+            Frame::Break => self.continued(at),
+            Frame::Data(_) => None,
+        };
+        self.start(Arriving {
+            frame,
+            end: now + frame_time,
+            held: low.saturating_sub(frame_time),
+            continues: continued.is_some(),
+            seen: continued.map_or(self.sccr1 & SCCR1_RE != 0, |broken| broken.seen),
+        });
+    }
+
+    /// `arriving` is on RXD: the receiver is active if it is receiving
+    /// it.
+    fn start(&mut self, arriving: Arriving) {
+        if arriving.seen && self.sccr1 & SCCR1_RE != 0 {
             self.status |= SCSR_RAF;
         }
         self.idle_at = None;
-        self.arriving = Some(Arriving {
-            frame,
-            end: now + frame_time,
-            seen,
+        self.arriving = Some(arriving);
+    }
+
+    /// What was on RXD ends at `now`: a break held longer goes on, with
+    /// no character of its own, and the next frame follows anything
+    /// else.
+    fn arrived(&mut self, arriving: Arriving, now: Cycle) {
+        if arriving.seen && self.sccr1 & SCCR1_LOOPS == 0 {
+            self.received(arriving.frame, arriving.continues, now);
+        }
+        if arriving.held > Cycles::ZERO {
+            self.start(Arriving {
+                end: now + arriving.held,
+                held: Cycles::ZERO,
+                continues: true,
+                ..arriving
+            });
+            return;
+        }
+        self.broken = (arriving.frame == Frame::Break).then_some(Broken {
+            end: now,
+            seen: arriving.seen,
+        });
+        self.arrive(now, now);
+    }
+
+    /// The transmitter's `frame` ends at `now`, in loop mode (QSMRM
+    /// 5.2.2, LOOPS): the shifter sends breaks back to back, one break to
+    /// the receiver.
+    fn looped(&mut self, frame: Frame, now: Cycle) {
+        let start = now - self.frame_time().unwrap_or(Cycles::ZERO);
+        let continues = frame == Frame::Break && self.continued(start).is_some();
+        self.received(frame, continues, now);
+        self.broken = (frame == Frame::Break).then_some(Broken {
+            end: now,
+            seen: true,
         });
     }
 
     /// `frame` ends on RXD, or from the transmitter in loop mode, at
     /// `now`: to RDR with its flags, or OR if RDR is full (QSMRM
     /// 5.4.2); in wakeup mode only an address mark is received
-    /// (5.4.2.2).
-    fn received(&mut self, frame: Frame, now: Cycle) {
+    /// (5.4.2.2).  One that `continues` a break had no start bit, and is
+    /// no character.
+    fn received(&mut self, frame: Frame, continues: bool, now: Cycle) {
         self.status &= !SCSR_RAF;
         let data = match frame {
             Frame::Data(data) => data & self.data_mask(),
             Frame::Break => 0,
         };
-        if self.sccr1 & SCCR1_RE != 0 {
+        if self.sccr1 & SCCR1_RE != 0 && !continues {
             let address_mark = data & self.parity_bit() != 0;
             if self.sccr1 & SCCR1_RWU != 0 && self.sccr1 & SCCR1_WAKE != 0 && address_mark {
                 self.sccr1 &= !SCCR1_RWU;
@@ -451,7 +561,8 @@ impl Sci {
                 self.store(frame, data);
             }
         }
-        let ones = if self.sccr1 & SCCR1_ILT != 0 {
+        // a break has no stop bit to count
+        let ones = if frame == Frame::Break || self.sccr1 & SCCR1_ILT != 0 {
             0
         } else {
             // the stop bit and the data's trailing ones count toward
@@ -515,6 +626,9 @@ impl Sci {
         if let Some(arriving) = &mut self.arriving {
             arriving.end += off;
         }
+        if let Some(broken) = &mut self.broken {
+            broken.end += off;
+        }
         if let Some(idle_at) = &mut self.idle_at {
             *idle_at += off;
         }
@@ -542,17 +656,14 @@ impl Sci {
                 if let Sending::Frame(frame) = sending
                     && self.sccr1 & SCCR1_LOOPS != 0
                 {
-                    self.received(frame, at);
+                    self.looped(frame, at);
                 }
                 self.shift(at);
             } else if let Some(arriving) = self.arriving
                 && arriving.end == at
             {
                 self.arriving = None;
-                if arriving.seen && self.sccr1 & SCCR1_LOOPS == 0 {
-                    self.received(arriving.frame, at);
-                }
-                self.arrive(at);
+                self.arrived(arriving, at);
             } else {
                 self.idle();
             }

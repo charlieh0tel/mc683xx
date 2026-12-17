@@ -2052,6 +2052,103 @@ to = ["external.host"]
     assert!(start.clocks() >= 320, "after the preamble: {start:?}");
 }
 
+/// A board whose firmware sends back SCSR's RDRF, IDLE and FE each time
+/// the receiver sets one, at 32 clocks a bit (SCBR 1).
+fn reports_the_receiver(name: &str) -> Board<Mc68331> {
+    const SCSR: u32 = QSM + 0x0c;
+    const SCDR: u32 = QSM + 0x0e;
+    let mut program: Vec<u16> = Vec::new();
+    program.extend(store(QSM + 0x08, 1));
+    // TE, RE
+    program.extend(store(QSM + 0x0a, 0x000c));
+    // loop: move.w SCSR,d0; andi.w #$52,d0; beq loop
+    program.extend([MOVE_WORD_TO_D0, (SCSR >> 16) as u16, SCSR as u16]);
+    program.extend([0x0240, 0x0052, 0x67f4]);
+    // move.w SCDR,d1; move.w d0,SCDR; bra loop
+    program.extend([0x3239, (SCDR >> 16) as u16, SCDR as u16]);
+    program.extend([0x33c0, (SCDR >> 16) as u16, SCDR as u16]);
+    program.push(0x60e6);
+    board(
+        name,
+        r#"
+version = 1
+
+[chip]
+type = "mc68331"
+[[memory]]
+name = "rom"
+image = "rom.bin"
+attach = [{ select = "CSBOOT" }]
+[[net]]
+name = "tx"
+type = "serial"
+from = "chip.TXD"
+to = ["external.host"]
+[[net]]
+name = "rx"
+type = "serial"
+from = "external.host"
+to = ["chip.RXD"]
+"#,
+        &program,
+    )
+}
+
+/// The characters `board` sent the host, with when each started.
+fn reported(board: &mut Board<Mc68331>) -> Vec<(Time, u16)> {
+    board
+        .take_received("host")
+        .unwrap()
+        .into_iter()
+        .filter_map(|(at, signal)| match signal {
+            Signal::Serial(serial) => Some((at, serial.frame.data()?)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_sci_sees_a_break_as_long_as_the_line_is_low() {
+    const START: Time = Time::from_picos(Span::from_millis(1).picos());
+    const END: Time = Time::from_picos(Span::from_millis(5).picos());
+    // 320 clocks at 8.388608 MHz, and the firmware's loop
+    const FRAME: Span = Span::from_micros(38);
+    const SLACK: Span = Span::from_micros(100);
+    let check = |received: &[(Time, u16)], high: Time| {
+        let [(zero, 0x42), (idle, 0x10)] = *received else {
+            panic!("a zero with FE, then IDLE: {received:x?}");
+        };
+        assert!(
+            zero >= START + FRAME && zero <= START + FRAME + SLACK,
+            "{zero}"
+        );
+        assert!(
+            idle >= high + FRAME && idle <= high + FRAME + SLACK,
+            "{idle}"
+        );
+    };
+    // one of a known length
+    let low = Span::from_millis(2);
+    let mut board = reports_the_receiver("timed-break");
+    board.run_until(START).unwrap();
+    let held = Serial::timed(Frame::Break, Frequency::from_hz(9600), low);
+    board.send("host", Signal::Serial(held)).unwrap();
+    board.run_until(END).unwrap();
+    check(&reported(&mut board), START + low);
+    // one whose end the host learns of as it comes: a frame a frame time
+    let mut board = reports_the_receiver("open-break");
+    board.run_until(START).unwrap();
+    let baud = Frequency::from_hz(262_144);
+    let frame = Serial::new(Frame::Break, baud, 10);
+    for _ in 0..50 {
+        board.send("host", Signal::Serial(frame)).unwrap();
+        board.run_until(board.now() + frame.length).unwrap();
+    }
+    let high = board.now();
+    board.run_until(END).unwrap();
+    check(&reported(&mut board), high);
+}
+
 #[test]
 fn externals_say_their_type_and_direction() {
     let board = board(

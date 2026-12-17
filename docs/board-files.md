@@ -425,7 +425,10 @@ the board senses costs nothing.  A frame driven into
 `chip.RXD` starts on RXD at its time (the SCI takes it between quanta,
 at the first instruction boundary at or after it), or as the frames
 before it end, and is received a frame time later at SCCR0's baud: the
-SCI does not check the sender's baud.  `Board::externals` lists the
+SCI does not check the sender's baud.  A timed break holds RXD low for
+its `length`, and breaks back to back, timed or not, are one break: the
+SCI receives one zero with FE, and IDLE waits for the line to go high.
+`Board::externals` lists the
 run-time endpoints, each with its nets' type and direction (`Out`
 when it drives a net, the host sending; `In` when it is driven;
 `InOut` both).  `Board::send(name, signal)` drives the endpoint's nets

@@ -42,6 +42,7 @@ use mc683xx_modules::peripheral::AnyMappedPeripheral;
 use mc683xx_modules::peripheral::AnySpiPeripheral;
 use mc683xx_modules::peripheral::BusDecode;
 use mc683xx_modules::pins::PortLevels;
+use mc683xx_modules::qsm::sci::Frame;
 use mc683xx_modules::sim::Configuration;
 use mc683xx_modules::sim::ResetCause;
 use mc683xx_modules::sim::ResetScope;
@@ -756,7 +757,14 @@ impl chip::Chip for Mc68331 {
                 .expect("an input port");
             }
             (Pin::Irq(irq), Signal::Level(level)) => self.set_interrupt_pin(irq, !level),
-            (Pin::Rxd, Signal::Serial(serial)) => self.sci_receive(serial.frame),
+            (Pin::Rxd, Signal::Serial(serial)) => match serial.frame {
+                Frame::Data(_) => self.sci_receive(serial.frame),
+                Frame::Break => {
+                    let clock = TimeBase::steady(self.sim().system_clock().frequency());
+                    let end = clock.cycle(serial.end(Time::ZERO));
+                    self.sci_receive_break_from(at, end.since_power_on());
+                }
+            },
             _ => {}
         }
     }
