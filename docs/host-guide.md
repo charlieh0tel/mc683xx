@@ -840,6 +840,13 @@ data bits as on the line, LSB first, eight or nine, parity included;
 `Frame::Break` a break; `Frame::data()` gives a frame's bits, `None`
 for a break.
 
+`sci_receive_break(low)` holds RXD low for `low` clocks, at least a
+frame time.  However long it is, the SCI receives one zero with FE, and
+IDLE waits until RXD has been high for a frame's bits.  Breaks sent back
+to back are one break too, so a host that learns of a break's end only
+as it comes sends `Frame::Break`s until then, each before the last one
+ends.
+
 ```rust
 use mc683xx_cpu32::Cycles;
 use mc683xx_examples::firmware;

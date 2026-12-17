@@ -581,7 +581,15 @@ def test_the_sci_echoes_what_the_host_sends() -> None:
     assert sent[0][0] <= chip.now
     with pytest.raises(ValueError):
         chip.sci_receive(mc683xx.Frame.Data(0x200))
+    # a break of any length is one zero, echoed once
+    chip.run_for(1000)
+    chip.take_sci_transmitted()
     chip.sci_receive(mc683xx.Frame.Break())
+    chip.sci_receive_break(5000)
+    chip.run_for(10000)
+    assert [frame for _, frame in chip.take_sci_transmitted()] == [mc683xx.Frame.Data(0)]
+    with pytest.raises(OverflowError):
+        chip.sci_receive_break(-1)
 
 
 class Peripheral:

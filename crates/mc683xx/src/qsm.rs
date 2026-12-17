@@ -13,6 +13,7 @@ use std::any::Any;
 use std::mem;
 
 use mc683xx_cpu32::Cycle;
+use mc683xx_cpu32::Cycles;
 use mc683xx_cpu32::Frequency;
 use mc683xx_cpu32::exception::Vector;
 use mc683xx_cpu32::interrupt::InterruptLevel;
@@ -106,7 +107,7 @@ const INTV0: u8 = 1;
 /// QIVR out of reset: $0F, the uninitialized interrupt vector.
 const QIVR_RESET: u8 = 0x0f;
 /// The format of the QSM's snapshot ([`Module::save`]).
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 /// The QSM's state.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -284,6 +285,18 @@ impl Qsm {
         self.advance(now);
         if !self.clock_off() {
             self.sci.receive(frame, now);
+        }
+    }
+
+    /// The host holds RXD low for `low` from `at`, taken at `now`, or
+    /// from the end of what it sent before.
+    ///
+    /// Not part of the semver API: plumbing `mc683xx-mc68331` assembles the chip with.
+    #[doc(hidden)]
+    pub fn receive_break(&mut self, low: Cycles, at: Cycle, now: Cycle) {
+        self.advance(now);
+        if !self.clock_off() {
+            self.sci.receive_break(low, at, now);
         }
     }
 

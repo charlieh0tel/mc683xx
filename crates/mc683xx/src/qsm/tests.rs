@@ -442,6 +442,159 @@ fn an_idle_line_follows_the_last_frame() {
     );
 }
 
+/// SCSR's RDRF, RAF, IDLE, OR and FE at `now`.
+fn receiver_flags(qsm: &mut Qsm, now: u64) -> u32 {
+    read_word(qsm, 0x0c, now) & 0x007a
+}
+
+/// Reads SCDR at `now`, which clears the flags the last read of SCSR
+/// saw.
+fn take_character(qsm: &mut Qsm, now: u64) -> u32 {
+    read_word(qsm, 0x0e, now)
+}
+
+/// Checks that RXD, low from zero to `high`, gives one zero with FE a
+/// frame time in, nothing more while it is low, and IDLE a frame's bits
+/// after it goes high.
+fn check_one_break(qsm: &mut Qsm, high: u64, case: &str) {
+    assert_eq!(receiver_flags(qsm, FRAME_55 - 1), 0x0020, "{case}: RAF");
+    assert_eq!(receiver_flags(qsm, FRAME_55) & 0x005a, 0x0042, "{case}");
+    assert_eq!(take_character(qsm, FRAME_55), 0, "{case}");
+    for now in (FRAME_55..high).step_by(55) {
+        assert_eq!(receiver_flags(qsm, now), 0x0020, "{case}: low at {now}");
+    }
+    let idle = high + FRAME_55;
+    assert_eq!(receiver_flags(qsm, idle - 1) & 0x005a, 0, "{case}: high");
+    assert_eq!(receiver_flags(qsm, idle), 0x0010, "{case}: IDLE");
+    take_character(qsm, idle);
+    assert_eq!(receiver_flags(qsm, 3 * idle), 0, "{case}: once");
+}
+
+#[test]
+fn a_break_is_one_zero_and_holds_idle_off_until_the_line_is_high() {
+    // RE, with ILT short and long
+    for sccr1 in [0x0004, 0x1004] {
+        for low in [FRAME_55, FRAME_55 + 1, 5 * FRAME_55 + 700] {
+            let mut qsm = qsm_with_sccr1(sccr1);
+            qsm.receive_break(Cycles::from_clocks(low), Cycle::ZERO, Cycle::ZERO);
+            check_one_break(&mut qsm, low, &format!("SCCR1 {sccr1:#x}, low {low}"));
+        }
+        // no shorter than a frame
+        let mut qsm = qsm_with_sccr1(sccr1);
+        qsm.receive_break(Cycles::from_clocks(1), Cycle::ZERO, Cycle::ZERO);
+        check_one_break(&mut qsm, FRAME_55, "a short break");
+    }
+}
+
+#[test]
+fn breaks_back_to_back_are_one() {
+    let mut qsm = qsm_with_sccr1(0x0004);
+    for _ in 0..4 {
+        qsm.receive(Frame::Break, Cycle::ZERO);
+    }
+    check_one_break(&mut qsm, 4 * FRAME_55, "queued");
+    // timed ones too, the second longer than a frame
+    let mut qsm = qsm_with_sccr1(0x0004);
+    for low in [2 * FRAME_55, 3 * FRAME_55 + 9] {
+        qsm.receive_break(Cycles::from_clocks(low), Cycle::ZERO, Cycle::ZERO);
+    }
+    check_one_break(&mut qsm, 5 * FRAME_55 + 9, "timed");
+}
+
+#[test]
+fn a_break_starts_again_after_three_samples_high() {
+    // an RT is 2 x 55 clocks
+    for (high, characters) in [(0, 1), (3 * 110 - 1, 1), (3 * 110, 2)] {
+        let mut qsm = qsm_with_sccr1(0x0004);
+        qsm.receive(Frame::Break, Cycle::ZERO);
+        assert_eq!(receiver_flags(&mut qsm, FRAME_55) & 0x0042, 0x0042);
+        take_character(&mut qsm, FRAME_55);
+        let start = FRAME_55 + high;
+        qsm.receive(Frame::Break, Cycle::from_clocks(start));
+        let second = receiver_flags(&mut qsm, start + FRAME_55) & 0x0042 == 0x0042;
+        assert_eq!(1 + u32::from(second), characters, "{high} clocks high");
+    }
+}
+
+#[test]
+fn a_break_taken_late_goes_on_from_its_start() {
+    // each starts as the one before ends, and the second is taken 400
+    // clocks on, past three samples
+    let mut qsm = qsm_with_sccr1(0x0004);
+    let low = Cycles::from_clocks(FRAME_55);
+    qsm.receive_break(low, Cycle::ZERO, Cycle::ZERO);
+    assert_eq!(receiver_flags(&mut qsm, FRAME_55) & 0x0042, 0x0042);
+    take_character(&mut qsm, FRAME_55);
+    let end = Cycle::from_clocks(FRAME_55);
+    qsm.receive_break(low, end, end + Cycles::from_clocks(400));
+    assert_eq!(receiver_flags(&mut qsm, 2 * FRAME_55 + 400) & 0x0042, 0);
+}
+
+#[test]
+fn a_character_follows_a_break() {
+    let mut qsm = qsm_with_sccr1(0x0004);
+    qsm.receive_break(Cycles::from_clocks(3 * FRAME_55), Cycle::ZERO, Cycle::ZERO);
+    qsm.receive(Frame::Data(0x41), Cycle::ZERO);
+    qsm.receive(Frame::Break, Cycle::ZERO);
+    receiver_flags(&mut qsm, FRAME_55);
+    take_character(&mut qsm, FRAME_55);
+    assert_eq!(receiver_flags(&mut qsm, 4 * FRAME_55) & 0x005a, 0x0040);
+    assert_eq!(take_character(&mut qsm, 4 * FRAME_55), 0x41);
+    // a break after a character is a new one
+    assert_eq!(receiver_flags(&mut qsm, 5 * FRAME_55) & 0x005a, 0x0042);
+}
+
+#[test]
+fn a_receiver_enabled_during_a_break_does_not_see_it() {
+    let mut qsm = qsm();
+    for _ in 0..3 {
+        qsm.receive(Frame::Break, Cycle::ZERO);
+    }
+    // RE in the first frame: no start bit since
+    write_word(&mut qsm, 0x0a, 0x0004, FRAME_55 / 2);
+    for now in (FRAME_55 / 2..5 * FRAME_55).step_by(55) {
+        assert_eq!(receiver_flags(&mut qsm, now), 0, "at {now}");
+    }
+}
+
+#[test]
+fn a_looped_break_is_one_character() {
+    // LOOPS, TE, RE, SBK: the preamble, then breaks
+    let mut qsm = qsm_with_sccr1(0x400d);
+    assert_eq!(receiver_flags(&mut qsm, 2 * FRAME_55) & 0x005a, 0x0042);
+    take_character(&mut qsm, 2 * FRAME_55);
+    assert_eq!(receiver_flags(&mut qsm, 6 * FRAME_55) & 0x005a, 0);
+    // SBK clear: the break being sent is the last
+    write_word(&mut qsm, 0x0a, 0x400c, 6 * FRAME_55 + 1);
+    assert_eq!(receiver_flags(&mut qsm, 8 * FRAME_55 - 1) & 0x005a, 0);
+    assert_eq!(receiver_flags(&mut qsm, 8 * FRAME_55) & 0x005a, 0x0010);
+}
+
+#[test]
+fn a_break_goes_on_through_a_save_and_restore() {
+    // in its first frame, after it, and as it ends
+    for at in [100, 2 * FRAME_55, 3 * FRAME_55] {
+        let run = |restores: bool| {
+            let mut broken = qsm_with_sccr1(0x0004);
+            broken.receive_break(Cycles::from_clocks(3 * FRAME_55), Cycle::ZERO, Cycle::ZERO);
+            broken.advance(Cycle::from_clocks(at));
+            let mut qsm = if restores {
+                let mut restored = qsm();
+                restored.restore(&broken.save().unwrap()).unwrap();
+                restored
+            } else {
+                broken
+            };
+            qsm.receive(Frame::Break, Cycle::from_clocks(at));
+            (at..6 * FRAME_55)
+                .step_by(55)
+                .map(|now| receiver_flags(&mut qsm, now))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(run(true), run(false), "saved at {at}");
+    }
+}
+
 fn qsm_with_sccr1(sccr1: u32) -> Qsm {
     let mut qsm = qsm();
     write_word(&mut qsm, 0x0a, sccr1, 0);

@@ -1022,7 +1022,7 @@ chip beside `Mc68331`.
   adds `qspi_peripheral()`, `qspi_chip_selects`, `set_qspi_slave_select`,
   `qspi_slave_shift(mosi, bits, period) -> (miso, driven)` (a word
   wider than its bits, or more than 16, is a `ValueError`),
-  `sci_receive(frame)` and
+  `sci_receive(frame)`, `sci_receive_break(low)` and
   `take_sci_transmitted()` (`Frame.Data(bits)`, `Frame.Break()`, with
   the time each ended), `set_gpt_input(input, level)`,
   `pwm(Channel)` (`Output.Level`, `Output.Wave`,
@@ -3400,7 +3400,17 @@ then they stay our choices.
     (QSMRM 4.3.6 allows one to four).
   - SCI: NF is never set (no noise on a host's frame); the mark after
     a break (QSMRM 5.3) is not sent; a character in TDR is not sent
-    once TE is clear; TC clears when the shifter takes a frame.  With
+    once TE is clear; TC clears when the shifter takes a frame.  A
+    break received, of any length (a board's timed `Serial`,
+    `sci_receive_break`) or breaks back to back, is one zero with FE:
+    a start bit needs a one-to-zero transition after three RT samples
+    of one (QSMRM 5.4.1, steps B to E; MC68331UM 6.4.3.1), so a
+    shorter time high between two breaks is not seen either.  IDLE
+    counts from RXD going high (5.4.2.1), with ILT clear as with it
+    set, as a break has no stop bit or ones to count.  A break is at
+    least a frame time, as `Frame` is whole frames, and a data frame
+    right after one is received whole, as the mark after the SCI's own
+    break is not sent.  With
     SCBR 0 the receiver cannot sample, so frames on RXD are lost.
   - QSPI master: with SPBR below 2 the queue waits with SPE set.  SPE
     from 0 starts at NEWQP (QSMRM 4.4.1.1).  The peripheral shifts at
