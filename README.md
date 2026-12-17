@@ -59,6 +59,12 @@ crates.io.
   emulated chip.
 - **Python:** the chip, boards and a bare CPU, with Python objects as
   peripherals and callables as hooks, and type stubs.
+- **RTEMS:** runs RTEMS 6.3, a real-time operating system, from a
+  prebuilt image
+  ([the example](https://github.com/charlieh0tel/mc683xx/blob/main/examples/README.md#rtems));
+  its board support package and the harness that runs RTEMS's testsuite
+  on the emulator are in
+  [rtems-gen68331](https://github.com/charlieh0tel/rtems-gen68331).
 - **WebAssembly:** a board from JavaScript (`crates/wasm`, the npm
   package `mc683xx`), and the demo board in a web page
   ([examples/web](https://github.com/charlieh0tel/mc683xx/blob/main/examples/README.md#web-page)):
