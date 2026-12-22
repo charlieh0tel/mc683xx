@@ -15,7 +15,7 @@ jobs:
     # rust-toolchain.toml pins the compiler; an empty fmt-toolchain
     # makes the fmt job read it too.  Pinned to the commit tag v1 named
     # when pinned, as the actions are.
-    uses: charlieh0tel/deb-workflows/.github/workflows/rust-ci.yml@46edf400ede77ea47abfc25ecb356c71cb97abfa # v1
+    uses: charlieh0tel/deb-workflows/.github/workflows/rust-ci.yml@586f846111b44a4469918067f18eddbcc69db49a # v1
     with:
       fmt-toolchain: ""
       audit: false
